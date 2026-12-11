@@ -58,7 +58,7 @@ interface KehadiranData {
 }
 
 const endpoint =
-  "https://script.google.com/macros/s/AKfycbzflAppA2O272ergb2AAJlVNDIk31N-mDsOtEGBp2qNQeeGIc7I6BgYqywnE-35Oj2m/exec";
+  "https://script.google.com/macros/s/AKfycbyFwaOPIo3fGxX1kz9-ct5xiEVsDaYWinEKxJsiF812ukw2XQ2tngiYBK72_K_IWCWl/exec";
 
 const throttle = (func: Function, delay: number) => {
   let timeoutId: ReturnType<typeof setTimeout> | null = null;
@@ -805,15 +805,168 @@ const InputNilai = () => {
     };
   }, [showFloatingButton, activeInput]);
 
+  const calculateNilaiRapor = (rowData: any): string => {
+    const tpCols = [
+      "Data5",
+      "Data6",
+      "Data7",
+      "Data8",
+      "Data9",
+      "Data10",
+      "Data11",
+      "Data12",
+      "Data13",
+      "Data14",
+    ];
+    const babCols = ["Data15", "Data16", "Data17", "Data18", "Data19"];
+
+    // ✅ Hitung jumlah kolom AKTIF dari header (bukan dari nilai yang terisi)
+    // data[0] adalah row header display (e.g. "5.1", "5.2", "-", ...)
+    const activeTpCols = tpCols.filter((c) => {
+      const display = data[0]?.[c];
+      return display && display !== "-" && display !== "";
+    });
+    const activeBabCols = babCols.filter((c) => {
+      const display = data[0]?.[c];
+      return display && display !== "-" && display !== "";
+    });
+
+    const nilaiSAS = parseFloat(rowData["Data22"]);
+
+    // Jika tidak ada kolom aktif sama sekali dan SAS kosong, return ""
+    if (
+      activeTpCols.length === 0 &&
+      activeBabCols.length === 0 &&
+      isNaN(nilaiSAS)
+    ) {
+      return "";
+    }
+
+    // ✅ Jumlahkan nilai yang terisi, tapi BAGI dengan jumlah kolom AKTIF
+    const tpSum = activeTpCols.reduce((sum, c) => {
+      const val = parseFloat(rowData[c]);
+      return sum + (isNaN(val) ? 0 : val);
+    }, 0);
+
+    const babSum = activeBabCols.reduce((sum, c) => {
+      const val = parseFloat(rowData[c]);
+      return sum + (isNaN(val) ? 0 : val);
+    }, 0);
+
+    // Bagi dengan jumlah kolom AKTIF (bukan jumlah yang terisi)
+    const avgTP = activeTpCols.length > 0 ? tpSum / activeTpCols.length : 0;
+    const avgBAB = activeBabCols.length > 0 ? babSum / activeBabCols.length : 0;
+    const sas = !isNaN(nilaiSAS) ? nilaiSAS : 0;
+
+    const nilaiRapor = (sas * 2 + avgTP + avgBAB) / 4;
+    return parseFloat(nilaiRapor.toFixed(2)).toString();
+  };
+
   const handleInputChange = (
     rowIndex: number,
     header: string,
     value: string
   ) => {
+    // ✅ Kolom nilai: hanya angka, max 100
+    const nilaiCols = [
+      "Data5",
+      "Data6",
+      "Data7",
+      "Data8",
+      "Data9",
+      "Data10",
+      "Data11",
+      "Data12",
+      "Data13",
+      "Data14",
+      "Data15",
+      "Data16",
+      "Data17",
+      "Data18",
+      "Data19",
+      "Data22",
+    ];
+
+    if (nilaiCols.includes(header)) {
+      // Tolak jika mengandung huruf atau karakter selain angka
+      if (value !== "" && !/^\d+$/.test(value)) return;
+      // Tolak jika melebihi 100
+      if (value !== "" && parseInt(value) > 100) return;
+    }
+
     const updatedData = [...data];
     updatedData[rowIndex + 1][header] = value;
+
+    // ✅ Hitung ulang Data24 (Nilai Rapor) otomatis setiap ada perubahan
+    const affectedCols = [
+      "Data5",
+      "Data6",
+      "Data7",
+      "Data8",
+      "Data9",
+      "Data10",
+      "Data11",
+      "Data12",
+      "Data13",
+      "Data14",
+      "Data15",
+      "Data16",
+      "Data17",
+      "Data18",
+      "Data19",
+      "Data22",
+    ];
+
+    if (affectedCols.includes(header)) {
+      const newNilaiRapor = calculateNilaiRapor(updatedData[rowIndex + 1]);
+      updatedData[rowIndex + 1]["Data24"] = newNilaiRapor;
+    }
+
+    // ✅ Hitung ulang ranking semua siswa berdasarkan Data24 terbaru
+    const allRows = updatedData.slice(1); // skip header row
+
+    // Buat array { index, nilai } hanya untuk siswa yang punya nilai rapor
+    const rowsWithNilai = allRows
+      .map((row: any, idx: number) => ({
+        idx,
+        nilai: parseFloat(row["Data24"]),
+      }))
+      .filter((item: any) => !isNaN(item.nilai) && item.nilai > 0);
+
+    // Urutkan descending (nilai tertinggi = ranking 1)
+    rowsWithNilai.sort((a: any, b: any) => b.nilai - a.nilai);
+
+    // Tangani nilai sama (dense ranking: nilai sama → ranking sama, lanjut berikutnya)
+    let currentRank = 1;
+    rowsWithNilai.forEach((item: any, i: number) => {
+      if (i > 0 && item.nilai === rowsWithNilai[i - 1].nilai) {
+        // Nilai sama dengan sebelumnya → ranking sama
+        updatedData[item.idx + 1]["Data25"] = String(currentRank);
+      } else {
+        currentRank = i + 1;
+        updatedData[item.idx + 1]["Data25"] = String(currentRank);
+      }
+    });
+
+    // Siswa yang belum punya nilai rapor → ranking dikosongkan
+    allRows.forEach((row: any, idx: number) => {
+      const nilai = parseFloat(row["Data24"]);
+      if (isNaN(nilai) || nilai <= 0) {
+        updatedData[idx + 1]["Data25"] = "";
+      }
+    });
+
+    // Tandai semua baris yang rankingnya berubah sebagai changed
+    const newChangedRows = new Set(Array.from(changedRows));
+    newChangedRows.add(rowIndex);
+    allRows.forEach((_: any, idx: number) => {
+      if (updatedData[idx + 1]["Data25"] !== data[idx + 1]["Data25"]) {
+        newChangedRows.add(idx);
+      }
+    });
+
     setData(updatedData);
-    setChangedRows((prev) => new Set([...Array.from(prev), rowIndex]));
+    setChangedRows(newChangedRows);
   };
 
   const handleKeyDown = (
@@ -847,12 +1000,12 @@ const InputNilai = () => {
 
     const updates: Array<{ rowIndex: number; values: string[] }> = [];
 
-    changedRows.forEach((rowIndex) => {
-      const rowData = data[rowIndex + 1];
+    // ✅ Kirim SEMUA baris (bukan hanya changedRows) agar ranking sinkron
+    actualData.forEach((rowData: any, rowIndex: number) => {
       const values = headers.map((header) => rowData[header] || "");
-
-      // ✅ PERBAIKAN: Gunakan rowMapping untuk mendapatkan row index asli di sheet
       const originalRowIndex = rowMapping[rowIndex];
+
+      if (!originalRowIndex) return;
 
       console.log(
         `📝 Saving row ${rowIndex} (UI) -> Row ${originalRowIndex} (Sheet):`,
@@ -860,7 +1013,7 @@ const InputNilai = () => {
       );
 
       updates.push({
-        rowIndex: originalRowIndex + 1, // +1 karena sheet row dimulai dari 1, bukan 0
+        rowIndex: originalRowIndex + 1,
         values: values,
       });
     });
@@ -906,13 +1059,9 @@ const InputNilai = () => {
       setActiveInput(null);
       setIsEditMode(false);
       setOriginalData([]);
-
-      // Reload data dari server
-      await loadSheetData(selectedSheet);
-
       setIsSaving(false);
 
-      // Background refresh untuk RekapNilai
+      // Background refresh untuk RekapNilai (tanpa reload halaman)
       setTimeout(() => {
         console.log("🔄 Background refresh RekapNilai...");
         refreshRekapData(true);
@@ -955,8 +1104,37 @@ const InputNilai = () => {
         throw new Error(`HTTP error! status: ${response.status}`);
 
       alert("✅ Semua nilai berhasil dihapus!");
+
+      // ✅ Bersihkan Data24 dan Data25 di UI tanpa reload
+      const clearedData = [...data];
+      const colsToClear = [
+        "Data5",
+        "Data6",
+        "Data7",
+        "Data8",
+        "Data9",
+        "Data10",
+        "Data11",
+        "Data12",
+        "Data13",
+        "Data14",
+        "Data15",
+        "Data16",
+        "Data17",
+        "Data18",
+        "Data19",
+        "Data22",
+        "Data24",
+        "Data25",
+      ];
+      clearedData.slice(1).forEach((_: any, idx: number) => {
+        colsToClear.forEach((col) => {
+          clearedData[idx + 1][col] = "";
+        });
+      });
+
+      setData(clearedData);
       setChangedRows(new Set());
-      await loadSheetData(selectedSheet);
       setTimeout(() => refreshRekapData(true), 2000);
     } catch (err) {
       alert(
@@ -1675,85 +1853,93 @@ const InputNilai = () => {
       doc.text(`Total siswa: ${actualData.length}`, margin, currentY + 5);
 
       // ─── AMBIL DATA TP DARI INDEXEDDB + FALLBACK SERVER ───
-let tpTableData: { tp: string; rincian: string; bab: string }[] = [];
-try {
-  const mapelName = actualData[0]?.Data1 || "";
-  const kelasName = (actualData[0]?.Data3 || "").replace(/[^0-9]/g, "");
-  const semesterName = actualData[0]?.Data2 || "";
-  const semesterAngka = String(parseInt(semesterName) || semesterName);
-  const kelasAngka = kelasName.replace(/[^0-9]/g, "");
+      let tpTableData: { tp: string; rincian: string; bab: string }[] = [];
+      try {
+        const mapelName = actualData[0]?.Data1 || "";
+        const kelasName = (actualData[0]?.Data3 || "").replace(/[^0-9]/g, "");
+        const semesterName = actualData[0]?.Data2 || "";
+        const semesterAngka = String(parseInt(semesterName) || semesterName);
+        const kelasAngka = kelasName.replace(/[^0-9]/g, "");
 
-  // Coba dari IndexedDB dulu, fallback ke server jika kosong
-  let tpRows: any[] = [];
-  const tpCached = await idbLoad(STORE_TP);
-  if (tpCached && tpCached.length > 1) {
-    tpRows = tpCached.slice(1);
-    console.log(`✅ Pakai data TP dari IndexedDB: ${tpRows.length} baris`);
-  } else {
-    console.warn("⚠️ IndexedDB STORE_TP kosong, fetch DataTP dari server...");
-    try {
-      const tpRes = await fetch(`${endpoint}?sheet=DataTP`);
-      if (tpRes.ok) {
-        const tpJson = await tpRes.json();
-        if (tpJson.length > 1) {
-          tpRows = tpJson.slice(1);
-          console.log(`✅ Fallback berhasil: ${tpRows.length} baris TP dari server`);
+        // Coba dari IndexedDB dulu, fallback ke server jika kosong
+        let tpRows: any[] = [];
+        const tpCached = await idbLoad(STORE_TP);
+        if (tpCached && tpCached.length > 1) {
+          tpRows = tpCached.slice(1);
+          console.log(
+            `✅ Pakai data TP dari IndexedDB: ${tpRows.length} baris`
+          );
+        } else {
+          console.warn(
+            "⚠️ IndexedDB STORE_TP kosong, fetch DataTP dari server..."
+          );
+          try {
+            const tpRes = await fetch(`${endpoint}?sheet=DataTP`);
+            if (tpRes.ok) {
+              const tpJson = await tpRes.json();
+              if (tpJson.length > 1) {
+                tpRows = tpJson.slice(1);
+                console.log(
+                  `✅ Fallback berhasil: ${tpRows.length} baris TP dari server`
+                );
+              }
+            }
+          } catch (fetchErr) {
+            console.warn("Gagal fetch DataTP dari server:", fetchErr);
+          }
         }
+
+        if (tpRows.length > 0) {
+          console.log("🔎 ALL KEYS di row pertama:", Object.keys(tpRows[0]));
+          console.log("🔎 Full row pertama:", JSON.stringify(tpRows[0]));
+
+          tpTableData = tpRows
+            .filter((row: any) => {
+              const rowMapel = (row.Data1 || "")
+                .replace(/[\u200B\u200C\u200D\uFEFF]/g, "")
+                .trim();
+              const rowKelas = String(row.Data6 ?? "").trim();
+              const rowSemester = String(row.Data5 ?? "").trim();
+              console.log(
+                `🔍 Cek: mapel="${rowMapel}" kelas="${rowKelas}" sem="${rowSemester}" | target: "${mapelName}" "${kelasAngka}" "${semesterAngka}"`
+              );
+              return (
+                rowMapel.toLowerCase() === mapelName.toLowerCase() &&
+                rowKelas === kelasAngka &&
+                rowSemester === semesterAngka
+              );
+            })
+            .map((row: any) => ({
+              bab: String(row.Data4 || "")
+                .replace(/[\u200B\u200C\u200D\uFEFF]/g, "")
+                .trim(),
+              tp: String(row.Data2 || "")
+                .replace(/[\u200B\u200C\u200D\uFEFF]/g, "")
+                .trim(),
+              rincian: String(row.Data3 || "")
+                .replace(/[\u200B\u200C\u200D\uFEFF]/g, "")
+                .trim(),
+            }))
+            .filter((item: any) => item.tp && item.rincian)
+            .sort((a: any, b: any) => {
+              const babA = parseFloat(a.bab) || 0;
+              const babB = parseFloat(b.bab) || 0;
+              if (babA !== babB) return babA - babB;
+              const [, subA] = a.tp.split(".").map(Number);
+              const [, subB] = b.tp.split(".").map(Number);
+              return (subA || 0) - (subB || 0);
+            });
+          console.log(
+            `✅ DataTP final: ${tpTableData.length} TP ditemukan untuk ${mapelName} Kelas ${kelasAngka} Sem ${semesterAngka}`
+          );
+        } else {
+          console.warn(
+            "⚠️ Tidak ada data TP sama sekali, tabel TP tidak ditampilkan"
+          );
+        }
+      } catch (e) {
+        console.warn("Gagal load DataTP:", e);
       }
-    } catch (fetchErr) {
-      console.warn("Gagal fetch DataTP dari server:", fetchErr);
-    }
-  }
-
-  if (tpRows.length > 0) {
-    console.log("🔎 ALL KEYS di row pertama:", Object.keys(tpRows[0]));
-    console.log("🔎 Full row pertama:", JSON.stringify(tpRows[0]));
-
-    tpTableData = tpRows
-      .filter((row: any) => {
-        const rowMapel = (row.Data1 || "")
-          .replace(/[\u200B\u200C\u200D\uFEFF]/g, "")
-          .trim();
-        const rowKelas = String(row.Data6 ?? "").trim();
-        const rowSemester = String(row.Data5 ?? "").trim();
-        console.log(
-          `🔍 Cek: mapel="${rowMapel}" kelas="${rowKelas}" sem="${rowSemester}" | target: "${mapelName}" "${kelasAngka}" "${semesterAngka}"`
-        );
-        return (
-          rowMapel.toLowerCase() === mapelName.toLowerCase() &&
-          rowKelas === kelasAngka &&
-          rowSemester === semesterAngka
-        );
-      })
-      .map((row: any) => ({
-        bab: String(row.Data4 || "")
-          .replace(/[\u200B\u200C\u200D\uFEFF]/g, "")
-          .trim(),
-        tp: String(row.Data2 || "")
-          .replace(/[\u200B\u200C\u200D\uFEFF]/g, "")
-          .trim(),
-        rincian: String(row.Data3 || "")
-          .replace(/[\u200B\u200C\u200D\uFEFF]/g, "")
-          .trim(),
-      }))
-      .filter((item: any) => item.tp && item.rincian)
-      .sort((a: any, b: any) => {
-        const babA = parseFloat(a.bab) || 0;
-        const babB = parseFloat(b.bab) || 0;
-        if (babA !== babB) return babA - babB;
-        const [, subA] = a.tp.split(".").map(Number);
-        const [, subB] = b.tp.split(".").map(Number);
-        return (subA || 0) - (subB || 0);
-      });
-    console.log(
-      `✅ DataTP final: ${tpTableData.length} TP ditemukan untuk ${mapelName} Kelas ${kelasAngka} Sem ${semesterAngka}`
-    );
-  } else {
-    console.warn("⚠️ Tidak ada data TP sama sekali, tabel TP tidak ditampilkan");
-  }
-} catch (e) {
-  console.warn("Gagal load DataTP:", e);
-}
 
       // ─── TABEL DAFTAR TP ───
       if (tpTableData.length > 0) {
@@ -1891,7 +2077,9 @@ try {
       const tanggalRapor = actualData[0]?.Data_tanggal || "";
       doc.text(
         `${
-          schoolData?.tanggalRapor ? `Bungeng, ${schoolData.tanggalRapor}` : ""
+          schoolData?.tanggalRapor
+            ? `${schoolData?.kabKota || "Bungeng"}, ${schoolData.tanggalRapor}`
+            : ""
         }`,
         guruX,
         ttdY
@@ -2707,8 +2895,32 @@ try {
                         <input
                           id={`input-${rowIndex}-${colIndex}`}
                           type="text"
-                          inputMode={header === "Data32" ? "text" : "decimal"}
+                          inputMode={header === "Data32" ? "text" : "numeric"}
                           pattern={header === "Data32" ? undefined : "[0-9]*"}
+                          onKeyPress={(e) => {
+                            const nilaiCols = [
+                              "Data5",
+                              "Data6",
+                              "Data7",
+                              "Data8",
+                              "Data9",
+                              "Data10",
+                              "Data11",
+                              "Data12",
+                              "Data13",
+                              "Data14",
+                              "Data15",
+                              "Data16",
+                              "Data17",
+                              "Data18",
+                              "Data19",
+                              "Data22",
+                            ];
+                            if (nilaiCols.includes(header)) {
+                              // Blok semua karakter selain angka 0-9
+                              if (!/[0-9]/.test(e.key)) e.preventDefault();
+                            }
+                          }}
                           value={row[header] || ""}
                           disabled={!isEditMode}
                           onChange={(e) =>
@@ -7987,6 +8199,18 @@ const InputTP = () => {
   );
 };
 
+const MAPEL_OPTIONS = [
+  "PENDIDIKAN AGAMA ISLAM",
+  "PENDIDIKAN PANCASILA",
+  "BAHASA INDONESIA",
+  "MATEMATIKA",
+  "ILMU PENGETAHUAN ALAM DAN SOSIAL",
+  "SENI BUDAYA",
+  "PENDIDIKAN JASMANI, OLAHRAGA DAN KESEHATAN",
+  "BAHASA INGGRIS",
+  "BAHASA DAERAH MAKASSAR",
+];
+
 const DataMapel = () => {
   const [data, setData] = useState<RowData[]>([]);
   const [changedRows, setChangedRows] = useState<Set<number>>(new Set());
@@ -7995,6 +8219,12 @@ const DataMapel = () => {
   const [isSaving, setIsSaving] = useState(false);
   const [isAddingNew, setIsAddingNew] = useState(false);
   const [newMapel, setNewMapel] = useState("");
+  const [editingRow, setEditingRow] = useState<number | null>(null);
+  const [originalMapelData, setOriginalMapelData] = useState<{
+    [key: number]: RowData;
+  }>({});
+  const [isCustomNewMapel, setIsCustomNewMapel] = useState(false);
+  const [isCustomEditMapel, setIsCustomEditMapel] = useState(false);
 
   // ✅ Gunakan data dari context
   const { mapelListData, refreshRekapData, updateLocalData } = useRekapData();
@@ -8123,8 +8353,8 @@ const DataMapel = () => {
       updateLocalData("mapel", updatedData); // ✅ BARIS BARU
 
       setNewMapel("");
+      setIsCustomNewMapel(false);
       setIsAddingNew(false);
-
       // Kembalikan tombol dulu, refresh di background
       setIsSaving(false);
 
@@ -8303,20 +8533,52 @@ const DataMapel = () => {
           <h3 style={{ marginBottom: "15px", color: "#2196F3" }}>
             Form Tambah Mata Pelajaran Baru
           </h3>
-          <input
-            type="text"
-            value={newMapel}
-            onChange={(e) => setNewMapel(e.target.value)}
-            placeholder="Contoh: BAHASA INGGRIS"
+          <select
+            value={isCustomNewMapel ? "__LAINNYA__" : newMapel}
+            onChange={(e) => {
+              if (e.target.value === "__LAINNYA__") {
+                setIsCustomNewMapel(true);
+                setNewMapel("");
+              } else {
+                setIsCustomNewMapel(false);
+                setNewMapel(e.target.value);
+              }
+            }}
             style={{
               width: "100%",
               padding: "12px",
               border: "1px solid #ddd",
               borderRadius: "4px",
               fontSize: "16px",
-              marginBottom: "15px",
+              marginBottom: isCustomNewMapel ? "10px" : "15px",
+              backgroundColor: "white",
             }}
-          />
+          >
+            <option value="">-- Pilih Mata Pelajaran --</option>
+            {MAPEL_OPTIONS.map((opt) => (
+              <option key={opt} value={opt}>
+                {opt}
+              </option>
+            ))}
+            <option value="__LAINNYA__">Lainnya (isi manual)</option>
+          </select>
+
+          {isCustomNewMapel && (
+            <input
+              type="text"
+              value={newMapel}
+              onChange={(e) => setNewMapel(e.target.value)}
+              placeholder="Ketik nama Mata Pelajaran"
+              style={{
+                width: "100%",
+                padding: "12px",
+                border: "1px solid #2196F3",
+                borderRadius: "4px",
+                fontSize: "16px",
+                marginBottom: "15px",
+              }}
+            />
+          )}
           <button
             onClick={handleAddNew}
             disabled={isSaving}
@@ -8395,22 +8657,93 @@ const DataMapel = () => {
                   {rowIndex + 1}
                 </td>
                 <td style={{ padding: "8px", borderBottom: "1px solid #eee" }}>
-                  <input
-                    type="text"
-                    value={row.Data1 || ""}
-                    onChange={(e) =>
-                      handleInputChange(rowIndex, "Data1", e.target.value)
-                    }
-                    style={{
-                      width: "100%",
-                      padding: "8px",
-                      border: "1px solid #ddd",
-                      borderRadius: "4px",
-                      fontSize: "14px",
-                    }}
-                  />
+                  {editingRow === rowIndex ? (
+                    <>
+                      <select
+                        value={
+                          isCustomEditMapel
+                            ? "__LAINNYA__"
+                            : MAPEL_OPTIONS.includes(row.Data1)
+                            ? row.Data1
+                            : row.Data1
+                            ? "__LAINNYA__"
+                            : ""
+                        }
+                        onChange={(e) => {
+                          if (e.target.value === "__LAINNYA__") {
+                            setIsCustomEditMapel(true);
+                            handleInputChange(rowIndex, "Data1", "");
+                          } else {
+                            setIsCustomEditMapel(false);
+                            handleInputChange(
+                              rowIndex,
+                              "Data1",
+                              e.target.value
+                            );
+                          }
+                        }}
+                        style={{
+                          width: "100%",
+                          padding: "8px",
+                          border: "1px solid #2196F3",
+                          borderRadius: "4px",
+                          fontSize: "14px",
+                          backgroundColor: "white",
+                          marginBottom:
+                            isCustomEditMapel ||
+                            (!MAPEL_OPTIONS.includes(row.Data1) && row.Data1)
+                              ? "6px"
+                              : "0",
+                        }}
+                      >
+                        <option value="">-- Pilih Mata Pelajaran --</option>
+                        {MAPEL_OPTIONS.map((opt) => (
+                          <option key={opt} value={opt}>
+                            {opt}
+                          </option>
+                        ))}
+                        <option value="__LAINNYA__">
+                          Lainnya (isi manual)
+                        </option>
+                      </select>
+
+                      {(isCustomEditMapel ||
+                        (!MAPEL_OPTIONS.includes(row.Data1) && row.Data1)) && (
+                        <input
+                          type="text"
+                          value={row.Data1 || ""}
+                          onChange={(e) =>
+                            handleInputChange(rowIndex, "Data1", e.target.value)
+                          }
+                          placeholder="Ketik nama Mata Pelajaran"
+                          style={{
+                            width: "100%",
+                            padding: "8px",
+                            border: "1px solid #2196F3",
+                            borderRadius: "4px",
+                            fontSize: "14px",
+                          }}
+                        />
+                      )}
+                    </>
+                  ) : (
+                    <input
+                      type="text"
+                      value={row.Data1 || ""}
+                      disabled
+                      style={{
+                        width: "100%",
+                        padding: "8px",
+                        border: "1px solid #eee",
+                        borderRadius: "4px",
+                        fontSize: "14px",
+                        backgroundColor: "#f5f5f5",
+                        color: "#666",
+                        cursor: "not-allowed",
+                      }}
+                    />
+                  )}
                 </td>
-                {/* ✅ KOLOM AKSI BARU */}
                 <td
                   style={{
                     padding: "8px",
@@ -8418,22 +8751,113 @@ const DataMapel = () => {
                     textAlign: "center",
                   }}
                 >
-                  <button
-                    onClick={() => handleDelete(rowIndex)}
-                    disabled={isSaving}
+                  <div
                     style={{
-                      padding: "8px 16px",
-                      backgroundColor: isSaving ? "#ccc" : "#f44336",
-                      color: "white",
-                      border: "none",
-                      borderRadius: "4px",
-                      cursor: isSaving ? "not-allowed" : "pointer",
-                      fontSize: "14px",
-                      fontWeight: "bold",
+                      display: "flex",
+                      gap: "6px",
+                      justifyContent: "center",
                     }}
                   >
-                    🗑️ Hapus
-                  </button>
+                    {editingRow === rowIndex ? (
+                      // Mode edit: tampilkan tombol Simpan dan Batal
+                      <>
+                        <button
+                          onClick={() => {
+                            handleSaveAll();
+                            setEditingRow(null);
+                            setIsCustomEditMapel(false);
+                          }}
+                          disabled={isSaving}
+                          style={{
+                            padding: "6px 12px",
+                            backgroundColor: isSaving ? "#ccc" : "#4CAF50",
+                            color: "white",
+                            border: "none",
+                            borderRadius: "4px",
+                            cursor: isSaving ? "not-allowed" : "pointer",
+                            fontSize: "13px",
+                            fontWeight: "bold",
+                          }}
+                        >
+                          💾
+                        </button>
+                        <button
+                          onClick={() => {
+                            // Kembalikan nilai asli
+                            const restoredData = [...data];
+                            restoredData[rowIndex + 1] = {
+                              ...originalMapelData[rowIndex],
+                            };
+                            setData(restoredData);
+                            setChangedRows((prev) => {
+                              const next = new Set(Array.from(prev));
+                              next.delete(rowIndex);
+                              return next;
+                            });
+                            setEditingRow(null);
+                            setIsCustomEditMapel(false);
+                          }}
+                          disabled={isSaving}
+                          style={{
+                            padding: "6px 12px",
+                            backgroundColor: "#FF9800",
+                            color: "white",
+                            border: "none",
+                            borderRadius: "4px",
+                            cursor: "pointer",
+                            fontSize: "13px",
+                            fontWeight: "bold",
+                          }}
+                        >
+                          ❌
+                        </button>
+                      </>
+                    ) : (
+                      // Mode normal: tampilkan tombol Edit dan Hapus
+                      <>
+                        <button
+                          onClick={() => {
+                            // Simpan data asli sebelum edit
+                            setOriginalMapelData((prev) => ({
+                              ...prev,
+                              [rowIndex]: { ...actualData[rowIndex] },
+                            }));
+                            setIsCustomEditMapel(false);
+                            setEditingRow(rowIndex);
+                          }}
+                          disabled={isSaving}
+                          style={{
+                            padding: "6px 12px",
+                            backgroundColor: isSaving ? "#ccc" : "#2196F3",
+                            color: "white",
+                            border: "none",
+                            borderRadius: "4px",
+                            cursor: isSaving ? "not-allowed" : "pointer",
+                            fontSize: "13px",
+                            fontWeight: "bold",
+                          }}
+                        >
+                          ✏️
+                        </button>
+                        <button
+                          onClick={() => handleDelete(rowIndex)}
+                          disabled={isSaving}
+                          style={{
+                            padding: "6px 12px",
+                            backgroundColor: isSaving ? "#ccc" : "#f44336",
+                            color: "white",
+                            border: "none",
+                            borderRadius: "4px",
+                            cursor: isSaving ? "not-allowed" : "pointer",
+                            fontSize: "13px",
+                            fontWeight: "bold",
+                          }}
+                        >
+                          🗑️
+                        </button>
+                      </>
+                    )}
+                  </div>
                 </td>
               </tr>
             ))}
@@ -11367,7 +11791,9 @@ const PreviewRaporModal: React.FC<{
                 <div style={{ textAlign: "center", minWidth: "150px" }}>
                   <div>
                     {schoolData?.tanggalRapor
-                      ? `Bungeng, ${schoolData.tanggalRapor}`
+                      ? `${schoolData?.kabKota || "Bungeng"}, ${
+                          schoolData.tanggalRapor
+                        }`
                       : ""}
                   </div>
                   <div>Wali Kelas,</div>
@@ -11462,9 +11888,14 @@ const RekapNilai = () => {
   const [downloadingSampulId, setDownloadingSampulId] = useState<string | null>(
     null
   );
+  const [downloadingPiagamId, setDownloadingPiagamId] = useState<string | null>(
+    null
+  );
   const [previewSiswa, setPreviewSiswa] = useState<any>(null);
   const [isDownloadingAll, setIsDownloadingAll] = useState(false);
   const [isDownloadingExcel, setIsDownloadingExcel] = useState(false);
+  const [paperSize, setPaperSize] = useState<"a4" | "f4">("a4");
+  const [ukuranFont, setUkuranFont] = useState(10);
   const [localSchoolData, setLocalSchoolData] = useState<SchoolData | null>(
     null
   );
@@ -11609,12 +12040,12 @@ const RekapNilai = () => {
           !dispH.toUpperCase().includes("N/A")
         );
       });
-      const excludeKeys = ["Data17"];
-      const nilaiHeaders = rekapHeaders
+      const excludeKeys = ["Data18"];
+      const nilaiHeaders = headers
         .slice(1)
         .filter((h) => !excludeKeys.includes(h));
       const mapelOnlyHeaders = nilaiHeaders.filter(
-        (h) => !["Data15", "Data16"].includes(h)
+        (h) => !["Data16", "Data17", "Data18"].includes(h)
       );
 
       const getVals = (rows: any[], h: string) =>
@@ -11907,8 +12338,20 @@ const RekapNilai = () => {
     if (filteredData.length === 0) return;
     setIsDownloadingAll(true);
 
-    let currentSchoolData = localSchoolData;
-    if (!currentSchoolData) {
+    // Ambil data sekolah - sama persis dengan downloadRaporPDF
+    let currentSchoolData = localSchoolData || schoolData;
+    if (!currentSchoolData || !currentSchoolData.namaGuru) {
+      try {
+        const cachedSekolah = await idbLoad("sekolahData");
+        if (cachedSekolah) {
+          currentSchoolData = cachedSekolah;
+          setLocalSchoolData(cachedSekolah);
+        }
+      } catch (e) {
+        console.warn("Gagal load IndexedDB sekolah:", e);
+      }
+    }
+    if (!currentSchoolData || !currentSchoolData.namaGuru) {
       try {
         const schoolRes = await fetch(`${endpoint}?action=schoolData`);
         if (schoolRes.ok) {
@@ -11924,13 +12367,18 @@ const RekapNilai = () => {
     }
 
     try {
+      const rekapPaperConfig =
+        paperSize === "f4"
+          ? { w: 330.2, h: 215.9, format: [330.2, 215.9] as [number, number] }
+          : { w: 297, h: 210, format: "a4" as const };
+
       const doc = new jsPDF({
         orientation: "landscape",
         unit: "mm",
-        format: "a4",
+        format: rekapPaperConfig.format,
       });
-      const pageW = 297;
-      const pageH = 210;
+      const pageW = rekapPaperConfig.w;
+      const pageH = rekapPaperConfig.h;
       const margin = 10;
 
       const allHeaders = [
@@ -11947,16 +12395,17 @@ const RekapNilai = () => {
         "Data15",
         "Data16",
         "Data17",
+        "Data18",
       ];
 
       // Filter kolom yang tidak punya nama mapel valid
-      const fixedKeepHeaders = new Set(["Data1", "Data15", "Data16", "Data17"]);
+      const fixedKeepHeaders = new Set(["Data1", "Data16", "Data17", "Data18"]);
       const headers = allHeaders.filter((h) => {
         if (fixedKeepHeaders.has(h)) return true;
         const dispH = (data[0]?.[h] || "").trim();
         return (
           dispH !== "" &&
-          dispH !== h && // bukan fallback ke nama key-nya sendiri
+          dispH !== h &&
           !dispH.includes("#REF!") &&
           !dispH.includes("#N/A") &&
           !dispH.toUpperCase().includes("N/A")
@@ -11966,9 +12415,7 @@ const RekapNilai = () => {
       const displayHdrs = headers.map((h) => data[0]?.[h] || h);
 
       // Override tampilan header tertentu di PDF
-      const headerOverrides: { [key: string]: string } = {
-        Data16: "RATA\nRATA", // Pecah manual agar tidak terpotong
-      };
+      const headerOverrides: { [key: string]: string } = {};
       const displayHdrsPDF = displayHdrs.map((h, idx) => {
         const key = headers[idx];
         return headerOverrides[key] ?? h;
@@ -11978,12 +12425,12 @@ const RekapNilai = () => {
       const noColW = 8;
       const namaColW = 60;
 
-      // Kolom fixed (non-mapel): Data15=Jumlah, Data16=Rata-rata, Data17=Ranking
-      const fixedSpecialCols = new Set(["Data15", "Data16", "Data17"]);
+      // Kolom fixed (non-mapel): Data16=Jumlah, Data17=Rata-rata, Data18=Ranking
+      const fixedSpecialCols = new Set(["Data16", "Data17", "Data18"]);
       // Hitung lebar fixedSpecial berdasarkan kata terpanjang di headernya
       doc.setFontSize(6);
-      const fixedSpecialHeaders = ["Data15", "Data16", "Data17"];
-      let fixedSpecialW = 14; // default minimum
+      const fixedSpecialHeaders = ["Data16", "Data17", "Data18"];
+      let fixedSpecialW = 12; // diperkecil
       fixedSpecialHeaders.forEach((h) => {
         const dispH = (data[0][h] || "").toUpperCase();
         const words = dispH.trim().split(/\s+/);
@@ -11991,7 +12438,7 @@ const RekapNilai = () => {
           (a, b) => (doc.getTextWidth(a) >= doc.getTextWidth(b) ? a : b),
           ""
         );
-        const minW = doc.getTextWidth(longestWord) + 4;
+        const minW = doc.getTextWidth(longestWord) + 2; // padding dikurangi
         if (minW > fixedSpecialW) fixedSpecialW = minW;
       });
       const fixedSpecialCount = headers
@@ -12028,12 +12475,13 @@ const RekapNilai = () => {
         margin * 2 + noColW + namaColW + fixedSpecialCount * fixedSpecialW;
       const remainingW = pageW - usedW;
 
-      // Distribusikan sisa lebar secara proporsional berdasarkan lebar minimum
-      const scale = remainingW / totalMinW;
+      // Paksa semua kolom mapel berbagi sisa ruang secara merata
+      const equalW = remainingW / (mapelCols.length || 1);
       const mapelColWidths: { [h: string]: number } = {};
       mapelCols.forEach((h) => {
-        mapelColWidths[h] = mapelMinWidths[h] * scale;
+        mapelColWidths[h] = equalW;
       });
+      const scale = 1; // tidak dipakai tapi tetap dideklarasikan agar tidak error
 
       // Fallback otherColW untuk kompatibilitas
       const otherColW = remainingW / (mapelCols.length || 1);
@@ -12066,7 +12514,7 @@ const RekapNilai = () => {
 
       let isFirstPage = true;
 
-      Object.entries(groupedByKelas).forEach(async ([kelas, rows]) => {
+      for (const [kelas, rows] of Object.entries(groupedByKelas)) {
         if (!isFirstPage) {
           doc.addPage();
         }
@@ -12088,7 +12536,7 @@ const RekapNilai = () => {
           { align: "center" }
         );
 
-        // Pecah display header jadi multiline per kata
+        // Pecah display header jadi multiline per kata, dengan font auto-shrink
         const multilineHdrs = displayHdrsPDF.map((h) => {
           if (!h) return h;
 
@@ -12099,75 +12547,99 @@ const RekapNilai = () => {
             ? namaColW
             : mapelColWidths[hKey] ?? otherColW;
 
-          doc.setFontSize(6);
+          const words = h.trim().toUpperCase().split(/\s+/);
 
-          // Pecah per tanda hubung juga, tidak hanya spasi
-          const rawWords = h.trim().toUpperCase().split(/\s+/);
-          const words: string[] = [];
-          rawWords.forEach((word) => {
-            // Jika kata terlalu lebar untuk kolom, pecah per karakter tanda hubung
-            if (doc.getTextWidth(word) > colW - 2 && word.includes("-")) {
-              const parts = word.split("-");
-              parts.forEach((part, i) => {
-                words.push(i < parts.length - 1 ? part + "-" : part);
-              });
-            } else {
-              words.push(word);
+          // Coba susun baris dengan font 6, jika ada kata yang tidak muat perkecil font
+          // Tapi kita tidak bisa set font per-cell di autoTable header secara individual,
+          // jadi kita pastikan setiap kata muat di lebar kolom dengan cara:
+          // susun baris normal (pecah per spasi saja, TIDAK pecah per huruf/suku kata)
+          const buildLines = (fontSize: number): string[] => {
+            doc.setFontSize(fontSize);
+            const lines: string[] = [];
+            let currentLine = "";
+
+            words.forEach((word) => {
+              const testLine = currentLine ? `${currentLine} ${word}` : word;
+              if (doc.getTextWidth(testLine) <= colW - 1) {
+                currentLine = testLine;
+              } else {
+                if (currentLine) lines.push(currentLine);
+                currentLine = word;
+              }
+            });
+            if (currentLine) lines.push(currentLine);
+            return lines;
+          };
+
+          // Cek apakah ada kata yang lebih lebar dari kolom, jika ya kecilkan font
+          let fontSize = 6;
+          let lines = buildLines(fontSize);
+
+          // Pastikan tidak ada satu kata pun yang melebihi lebar kolom
+          const hasOverflow = words.some((w) => doc.getTextWidth(w) > colW - 1);
+
+          if (hasOverflow) {
+            // Kurangi font sampai semua kata muat
+            while (fontSize > 3) {
+              fontSize -= 0.5;
+              doc.setFontSize(fontSize);
+              const allFit = words.every(
+                (w) => doc.getTextWidth(w) <= colW - 1
+              );
+              if (allFit) {
+                lines = buildLines(fontSize);
+                break;
+              }
             }
-          });
-
-          const lines: string[] = [];
-          let currentLine = "";
-
-          words.forEach((word) => {
-            const testLine = currentLine ? `${currentLine} ${word}` : word;
-            if (doc.getTextWidth(testLine) <= colW - 2) {
-              currentLine = testLine;
-            } else {
-              if (currentLine) lines.push(currentLine);
-              currentLine = word;
-            }
-          });
-          if (currentLine) lines.push(currentLine);
+          }
 
           return lines.join("\n");
         });
 
-        const excludeKeys = ["Data17"];
+        const excludeKeys = ["Data18"];
         const nilaiHeaders = headers
           .slice(1)
           .filter((h) => !excludeKeys.includes(h));
+
+        // Data6-Data15 = mapel murni, Data16=JUMLAH, Data17=RATA-RATA
         const mapelOnlyHeaders = nilaiHeaders.filter(
-          (h) => !["Data15", "Data16"].includes(h)
+          (h) => !["Data16", "Data17", "Data18"].includes(h)
         );
 
         const getVals = (h: string) =>
           rows.map((row) => parseFloat(row[h])).filter((v) => !isNaN(v));
 
-        const calcHoriz = (h: string, type: "sum" | "avg") => {
-          const perSiswa = rows
+        const getPerSiswaJumlah = () =>
+          rows
+            .map((row) => {
+              const v = mapelOnlyHeaders
+                .map((mh) => parseFloat(row[mh]))
+                .filter((v) => !isNaN(v));
+              return v.length > 0 ? v.reduce((a, b) => a + b, 0) : null;
+            })
+            .filter((v) => v !== null) as number[];
+
+        const getPerSiswaRata = () =>
+          rows
             .map((row) => {
               const v = mapelOnlyHeaders
                 .map((mh) => parseFloat(row[mh]))
                 .filter((v) => !isNaN(v));
               return v.length > 0
-                ? type === "sum"
-                  ? v.reduce((a, b) => a + b, 0)
-                  : v.reduce((a, b) => a + b, 0) / v.length
+                ? v.reduce((a, b) => a + b, 0) / v.length
                 : null;
             })
             .filter((v) => v !== null) as number[];
-          return perSiswa;
-        };
 
+        // Data16=JUMLAH, Data17=RATA-RATA, lainnya=nilai mapel biasa
         const buildSummaryValues = (
           mapelFn: (h: string) => string,
-          data15Fn: (vals: number[]) => string,
-          data16Fn: (vals: number[]) => string
+          data16Fn: () => string,
+          data17Fn: () => string
         ) => {
           return nilaiHeaders.map((h) => {
-            if (h === "Data15") return data15Fn(calcHoriz("Data15", "sum"));
-            if (h === "Data16") return data16Fn(calcHoriz("Data16", "avg"));
+            if (h === "Data16") return data16Fn();
+            if (h === "Data17") return data17Fn();
             return mapelFn(h);
           });
         };
@@ -12180,19 +12652,18 @@ const RekapNilai = () => {
                 const v = getVals(h);
                 return v.length > 0 ? String(v.reduce((a, b) => a + b, 0)) : "";
               },
-              (v) => (v.length > 0 ? String(v.reduce((a, b) => a + b, 0)) : ""),
-              (_v) => {
-                const totalJumlah = rows
-                  .map((row) => {
-                    const v = mapelOnlyHeaders
-                      .map((mh) => parseFloat(row[mh]))
-                      .filter((v) => !isNaN(v));
-                    return v.length > 0 ? v.reduce((a, b) => a + b, 0) : null;
-                  })
-                  .filter((v) => v !== null) as number[];
-                const grandTotal = totalJumlah.reduce((a, b) => a + b, 0);
-                return mapelOnlyHeaders.length > 0
-                  ? (grandTotal / mapelOnlyHeaders.length).toFixed(2)
+              () => {
+                const perSiswa = getPerSiswaJumlah();
+                return perSiswa.length > 0
+                  ? String(perSiswa.reduce((a, b) => a + b, 0))
+                  : "";
+              },
+              () => {
+                const perSiswa = getPerSiswaJumlah();
+                return perSiswa.length > 0
+                  ? (
+                      perSiswa.reduce((a, b) => a + b, 0) / perSiswa.length
+                    ).toFixed(2)
                   : "";
               }
             ),
@@ -12207,36 +12678,20 @@ const RekapNilai = () => {
                   ? (v.reduce((a, b) => a + b, 0) / v.length).toFixed(2)
                   : "";
               },
-              // Data15: jumlah semua rata-rata per mapel
-              (_v) => {
-                const totalRataMapel = mapelOnlyHeaders.reduce((sum, mh) => {
-                  const vals = rows
-                    .map((row) => parseFloat(row[mh]))
-                    .filter((v) => !isNaN(v));
-                  const avg =
-                    vals.length > 0
-                      ? vals.reduce((a, b) => a + b, 0) / vals.length
-                      : 0;
-                  return sum + avg;
-                }, 0);
-                return mapelOnlyHeaders.length > 0
-                  ? totalRataMapel.toFixed(2)
+              () => {
+                const perSiswa = getPerSiswaJumlah();
+                return perSiswa.length > 0
+                  ? (
+                      perSiswa.reduce((a, b) => a + b, 0) / perSiswa.length
+                    ).toFixed(2)
                   : "";
               },
-              // Data16: jumlah rata-rata semua mapel dibagi jumlah mapel
-              (_v) => {
-                const totalRataMapel = mapelOnlyHeaders.reduce((sum, mh) => {
-                  const vals = rows
-                    .map((row) => parseFloat(row[mh]))
-                    .filter((v) => !isNaN(v));
-                  const avg =
-                    vals.length > 0
-                      ? vals.reduce((a, b) => a + b, 0) / vals.length
-                      : 0;
-                  return sum + avg;
-                }, 0);
-                return mapelOnlyHeaders.length > 0
-                  ? (totalRataMapel / mapelOnlyHeaders.length).toFixed(2)
+              () => {
+                const perSiswa = getPerSiswaRata();
+                return perSiswa.length > 0
+                  ? (
+                      perSiswa.reduce((a, b) => a + b, 0) / perSiswa.length
+                    ).toFixed(2)
                   : "";
               }
             ),
@@ -12252,36 +12707,20 @@ const RekapNilai = () => {
                   v.reduce((a, b) => a + b, 0) / v.length
                 )}%`;
               },
-              // Data15: jumlah daya serap per mapel
-              (_v) => {
-                const totalDS = mapelOnlyHeaders.reduce((sum, mh) => {
-                  const vals = rows
-                    .map((row) => parseFloat(row[mh]))
-                    .filter((v) => !isNaN(v));
-                  const avg =
-                    vals.length > 0
-                      ? vals.reduce((a, b) => a + b, 0) / vals.length
-                      : 0;
-                  return sum + avg;
-                }, 0);
-                return mapelOnlyHeaders.length > 0
-                  ? `${Math.round(totalDS)}%`
+              () => {
+                const perSiswa = getPerSiswaJumlah();
+                return perSiswa.length > 0
+                  ? `${Math.round(
+                      perSiswa.reduce((a, b) => a + b, 0) / perSiswa.length
+                    )}%`
                   : "";
               },
-              // Data16: rata-rata daya serap dibagi jumlah mapel
-              (_v) => {
-                const totalDS = mapelOnlyHeaders.reduce((sum, mh) => {
-                  const vals = rows
-                    .map((row) => parseFloat(row[mh]))
-                    .filter((v) => !isNaN(v));
-                  const avg =
-                    vals.length > 0
-                      ? vals.reduce((a, b) => a + b, 0) / vals.length
-                      : 0;
-                  return sum + avg;
-                }, 0);
-                return mapelOnlyHeaders.length > 0
-                  ? `${Math.round(totalDS / mapelOnlyHeaders.length)}%`
+              () => {
+                const perSiswa = getPerSiswaRata();
+                return perSiswa.length > 0
+                  ? `${Math.round(
+                      perSiswa.reduce((a, b) => a + b, 0) / perSiswa.length
+                    )}%`
                   : "";
               }
             ),
@@ -12294,34 +12733,30 @@ const RekapNilai = () => {
                 const v = getVals(h);
                 return v.length > 0 ? String(Math.max(...v)) : "";
               },
-              // Data15: nilai terbesar dari jumlah per siswa
-              (_v) => {
-                const perSiswaJumlah = rows
-                  .map((row) => {
-                    const v = mapelOnlyHeaders
-                      .map((mh) => parseFloat(row[mh]))
-                      .filter((v) => !isNaN(v));
-                    return v.length > 0 ? v.reduce((a, b) => a + b, 0) : null;
-                  })
-                  .filter((v) => v !== null) as number[];
-                return perSiswaJumlah.length > 0
-                  ? String(Math.max(...perSiswaJumlah))
-                  : "";
+              () => {
+                const sumOfMax = mapelOnlyHeaders.reduce((sum, mh) => {
+                  const vals = rows
+                    .map((row) => parseFloat(row[mh]))
+                    .filter((v) => !isNaN(v));
+                  return sum + (vals.length > 0 ? Math.max(...vals) : 0);
+                }, 0);
+                return sumOfMax > 0 ? String(sumOfMax) : "";
               },
-              // Data16: nilai terbesar dari rata-rata per siswa
-              (_v) => {
-                const perSiswaRata = rows
-                  .map((row) => {
-                    const v = mapelOnlyHeaders
-                      .map((mh) => parseFloat(row[mh]))
-                      .filter((v) => !isNaN(v));
-                    return v.length > 0
-                      ? v.reduce((a, b) => a + b, 0) / v.length
-                      : null;
-                  })
-                  .filter((v) => v !== null) as number[];
-                return perSiswaRata.length > 0
-                  ? Math.max(...perSiswaRata).toFixed(2)
+              () => {
+                const sumOfMax = mapelOnlyHeaders.reduce((sum, mh) => {
+                  const vals = rows
+                    .map((row) => parseFloat(row[mh]))
+                    .filter((v) => !isNaN(v));
+                  return sum + (vals.length > 0 ? Math.max(...vals) : 0);
+                }, 0);
+                const activeMapelCount = mapelOnlyHeaders.filter((mh) => {
+                  const vals = rows
+                    .map((row) => parseFloat(row[mh]))
+                    .filter((v) => !isNaN(v));
+                  return vals.length > 0 && Math.max(...vals) > 0;
+                }).length;
+                return activeMapelCount > 0
+                  ? (sumOfMax / activeMapelCount).toFixed(2)
                   : "";
               }
             ),
@@ -12334,31 +12769,30 @@ const RekapNilai = () => {
                 const v = getVals(h);
                 return v.length > 0 ? String(Math.min(...v)) : "";
               },
-              // Data15: jumlah semua nilai terkecil per mapel
-              (_v) => {
-                const totalTerkecil = mapelOnlyHeaders.reduce((sum, mh) => {
+              () => {
+                const sumOfMin = mapelOnlyHeaders.reduce((sum, mh) => {
                   const vals = rows
                     .map((row) => parseFloat(row[mh]))
                     .filter((v) => !isNaN(v));
-                  const min = vals.length > 0 ? Math.min(...vals) : 0;
-                  return sum + min;
+                  return sum + (vals.length > 0 ? Math.min(...vals) : 0);
                 }, 0);
-                return mapelOnlyHeaders.length > 0 ? String(totalTerkecil) : "";
+                return sumOfMin >= 0 ? String(sumOfMin) : "";
               },
-              // Data16: nilai terkecil dari rata-rata per siswa
-              (_v) => {
-                const perSiswaRata = rows
-                  .map((row) => {
-                    const v = mapelOnlyHeaders
-                      .map((mh) => parseFloat(row[mh]))
-                      .filter((v) => !isNaN(v));
-                    return v.length > 0
-                      ? v.reduce((a, b) => a + b, 0) / v.length
-                      : null;
-                  })
-                  .filter((v) => v !== null) as number[];
-                return perSiswaRata.length > 0
-                  ? Math.min(...perSiswaRata).toFixed(2)
+              () => {
+                const sumOfMin = mapelOnlyHeaders.reduce((sum, mh) => {
+                  const vals = rows
+                    .map((row) => parseFloat(row[mh]))
+                    .filter((v) => !isNaN(v));
+                  return sum + (vals.length > 0 ? Math.min(...vals) : 0);
+                }, 0);
+                const activeMapelCount = mapelOnlyHeaders.filter((mh) => {
+                  const vals = rows
+                    .map((row) => parseFloat(row[mh]))
+                    .filter((v) => !isNaN(v));
+                  return vals.length > 0;
+                }).length;
+                return activeMapelCount > 0
+                  ? (sumOfMin / activeMapelCount).toFixed(2)
                   : "";
               }
             ),
@@ -12377,6 +12811,35 @@ const RekapNilai = () => {
           ...summaryRows.map((s) => ["", s.label, ...s.values]),
         ];
 
+        // Pasangkan setiap kata dengan lebar kolomnya
+        const wordColPairs: { word: string; colW: number }[] = [];
+        displayHdrsPDF.forEach((h, idx) => {
+          const hKey = headers[idx];
+          const colW = fixedSpecialCols.has(hKey)
+            ? fixedSpecialW
+            : hKey === "Data1"
+            ? namaColW
+            : mapelColWidths[hKey] ?? otherColW;
+          (h || "")
+            .trim()
+            .toUpperCase()
+            .split(/\s+/)
+            .forEach((word) => {
+              wordColPairs.push({ word, colW });
+            });
+        });
+
+        // Mulai dari font 6, turunkan sampai semua kata muat di kolom masing-masing
+        let autoFontSize = 6;
+        while (autoFontSize > 3) {
+          doc.setFontSize(autoFontSize);
+          const allFit = wordColPairs.every(
+            ({ word, colW }) => doc.getTextWidth(word) <= colW - 2
+          );
+          if (allFit) break;
+          autoFontSize -= 0.5;
+        }
+
         autoTable(doc, {
           startY: margin + 15,
           head: [["NO", ...multilineHdrs]],
@@ -12387,9 +12850,9 @@ const RekapNilai = () => {
             textColor: 255,
             fontStyle: "bold",
             halign: "center",
-            fontSize: 6,
-            cellPadding: 2,
-            minCellHeight: 12,
+            fontSize: autoFontSize,
+            cellPadding: 1,
+            minCellHeight: 14,
             valign: "middle",
             overflow: "linebreak",
           },
@@ -12447,9 +12910,10 @@ const RekapNilai = () => {
         doc.setFontSize(9);
 
         // Tanggal
-        const tanggalRapor = localSchoolData?.tanggalRapor || "";
+        const tanggalRapor = currentSchoolData?.tanggalRapor || "";
+        const kabKota = currentSchoolData?.kabKota || "Bungeng";
         if (tanggalRapor) {
-          doc.text(`Bungeng, ${tanggalRapor}`, guruX, ttdStartY);
+          doc.text(`${kabKota}, ${tanggalRapor}`, guruX, ttdStartY);
         }
 
         // Label jabatan
@@ -12485,8 +12949,8 @@ const RekapNilai = () => {
         }
 
         // Nama dan NIP Kepsek
-        const namaKepsek = localSchoolData?.namaKepsek || "_______________";
-        const nipKepsek = localSchoolData?.nipKepsek || "_______________";
+        const namaKepsek = currentSchoolData?.namaKepsek || "_______________";
+        const nipKepsek = currentSchoolData?.nipKepsek || "_______________";
         doc.setFont("helvetica", "bold");
         doc.text(namaKepsek, kepsekX, ttdStartY + 25);
         doc.setLineWidth(0.3);
@@ -12501,8 +12965,8 @@ const RekapNilai = () => {
         doc.text(`NIP. ${nipKepsek}`, kepsekX, ttdStartY + 30);
 
         // Nama dan NIP Guru
-        const namaGuru = localSchoolData?.namaGuru || "_______________";
-        const nipGuru = localSchoolData?.nipGuru || "_______________";
+        const namaGuru = currentSchoolData?.namaGuru || "_______________";
+        const nipGuru = currentSchoolData?.nipGuru || "_______________";
         doc.setFont("helvetica", "bold");
         doc.text(namaGuru, guruX, ttdStartY + 25);
         doc.setLineWidth(0.3);
@@ -12510,7 +12974,7 @@ const RekapNilai = () => {
         doc.line(guruX, ttdStartY + 26, guruX + guruTextW, ttdStartY + 26);
         doc.setFont("helvetica", "normal");
         doc.text(`NIP. ${nipGuru}`, guruX, ttdStartY + 30);
-      });
+      }
 
       // Nomor halaman
       const totalPages = doc.getNumberOfPages();
@@ -12547,14 +13011,23 @@ const RekapNilai = () => {
     const nisn = rowData.Data4 || "-";
     const nis = rowData.Data3 || "-";
 
+    const sampulPaperConfig =
+      paperSize === "f4"
+        ? {
+            width: 215.9,
+            height: 330.2,
+            format: [215.9, 330.2] as [number, number],
+          }
+        : { width: 210, height: 297, format: "a4" as const };
+
     const doc = new jsPDF({
       orientation: "portrait",
       unit: "mm",
-      format: "a4",
+      format: sampulPaperConfig.format,
     });
 
-    const pageW = 210;
-    const pageH = 297;
+    const pageW = sampulPaperConfig.width;
+    const pageH = sampulPaperConfig.height;
     const margin = 20;
 
     // ─── BORDER LUAR (garis tebal) ───
@@ -12680,6 +13153,310 @@ const RekapNilai = () => {
     doc.save(fileName);
   };
 
+  const downloadPiagamPDF = async (rowData: any) => {
+    setDownloadingPiagamId(rowData.Data1);
+
+    let latestSchoolData = localSchoolData || schoolData;
+    if (!latestSchoolData || !latestSchoolData.namaGuru) {
+      try {
+        const schoolRes = await fetch(`${endpoint}?action=schoolData`);
+        if (schoolRes.ok) {
+          const schoolJson = await schoolRes.json();
+          if (schoolJson.success && schoolJson.data?.length > 0) {
+            latestSchoolData = schoolJson.data[0];
+            setLocalSchoolData(schoolJson.data[0]);
+          }
+        }
+      } catch (e) {
+        console.warn("Gagal fetch schoolData:", e);
+      }
+    }
+
+    try {
+      const piagamPaperConfig =
+        paperSize === "f4"
+          ? { w: 330.2, h: 215.9, format: [330.2, 215.9] as [number, number] }
+          : { w: 297, h: 210, format: "a4" as const };
+
+      const doc = new jsPDF({
+        orientation: "landscape",
+        unit: "mm",
+        format: piagamPaperConfig.format,
+      });
+
+      const pageW = piagamPaperConfig.w;
+      const pageH = piagamPaperConfig.h;
+      const margin = 8;
+      const centerX = pageW / 2;
+
+      // ─── BORDER DEKORATIF ───
+      doc.setDrawColor(150, 130, 80);
+      doc.setLineWidth(1.5);
+      doc.rect(margin, margin, pageW - margin * 2, pageH - margin * 2);
+
+      doc.setLineWidth(0.5);
+      doc.rect(
+        margin + 3,
+        margin + 3,
+        pageW - (margin + 3) * 2,
+        pageH - (margin + 3) * 2
+      );
+      doc.setDrawColor(0, 0, 0);
+
+      // ─── LOGO TUT WURI (kiri) ───
+      try {
+        const response = await fetch("/logo-tutwurih.png");
+        const blob = await response.blob();
+        const logoBase64: string = await new Promise((resolve) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(reader.result as string);
+          reader.readAsDataURL(blob);
+        });
+        doc.addImage(logoBase64, "PNG", margin + 8, margin + 6, 26, 26);
+      } catch (e) {
+        console.warn("Gagal load logo Tut Wuri:", e);
+      }
+
+      // ─── HEADER TEKS ───
+      let y = margin + 12;
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(13);
+      doc.text(
+        `PEMERINTAH KABUPATEN ${
+          (latestSchoolData?.kabKota || "").toUpperCase() || "........."
+        }`,
+        centerX,
+        y,
+        { align: "center" }
+      );
+
+      y += 6;
+      doc.text("DINAS PENDIDIKAN DAN KEBUDAYAAN", centerX, y, {
+        align: "center",
+      });
+
+      y += 6;
+      doc.setFontSize(12);
+      doc.text("KOORDINATOR WILAYAH DIKPORA KECAMATAN BISSAPPU", centerX, y, {
+        align: "center",
+      });
+
+      y += 7;
+      doc.setFontSize(15);
+      doc.text(
+        (
+          latestSchoolData?.namaSekolah ||
+          "SEKOLAH DASAR NEGERI ................."
+        ).toUpperCase(),
+        centerX,
+        y,
+        { align: "center" }
+      );
+
+      y += 5;
+      doc.setFont("helvetica", "italic");
+      doc.setFontSize(9);
+      doc.text(
+        `Alamat : ${
+          latestSchoolData?.alamatSekolah ||
+          "............................................"
+        }`,
+        centerX,
+        y,
+        { align: "center" }
+      );
+
+      // Garis ganda pemisah header
+      y += 8;
+      doc.setLineWidth(0.8);
+      doc.line(margin + 10, y, pageW - margin - 10, y);
+      y += 1.5;
+      doc.line(margin + 10, y, pageW - margin - 10, y);
+      doc.setLineWidth(0.2);
+
+      // ─── JUDUL PIAGAM ───
+      y += 16;
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(30);
+      doc.setTextColor(120, 100, 40);
+      doc.text("PIAGAM PENGHARGAAN", centerX, y, { align: "center" });
+
+      const titleWidth = doc.getTextWidth("PIAGAM PENGHARGAAN");
+      doc.setLineWidth(0.6);
+      doc.setDrawColor(120, 100, 40);
+      doc.line(
+        centerX - titleWidth / 2,
+        y + 2.5,
+        centerX + titleWidth / 2,
+        y + 2.5
+      );
+      doc.setDrawColor(0, 0, 0);
+      doc.setTextColor(0, 0, 0);
+
+      // ─── DIBERIKAN KEPADA ───
+      y += 14;
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(12);
+      doc.text("Diberikan kepada:", centerX, y, { align: "center" });
+
+      // ─── NAMA SISWA ───
+      y += 11;
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(20);
+      const namaSiswa = rowData.Data1 || "-";
+      doc.text(namaSiswa.toUpperCase(), centerX, y, { align: "center" });
+
+      const namaWidth = doc.getTextWidth(namaSiswa.toUpperCase());
+      doc.setLineWidth(0.3);
+      doc.line(
+        centerX - namaWidth / 2 - 8,
+        y + 1.5,
+        centerX + namaWidth / 2 + 8,
+        y + 1.5
+      );
+
+      // ─── KELAS ───
+      let kelas = rowData.Data2 || "-";
+      try {
+        const sekolahCached = await idbLoad("sekolahData");
+        if (sekolahCached?.kelas) {
+          const kelasVal = String(sekolahCached.kelas).trim();
+          const rombelVal = String(sekolahCached.rombel || "").trim();
+          kelas =
+            rombelVal && rombelVal !== "-"
+              ? `${kelasVal}${rombelVal}`
+              : kelasVal;
+        }
+      } catch (e) {
+        console.warn("Gagal fetch kelas dari sekolahData:", e);
+      }
+
+      y += 11;
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(12);
+      doc.text(`KELAS ${kelas}`, centerX, y, { align: "center" });
+
+      // ─── RANKING & JUMLAH SISWA ───
+      const rankingKey = "Data18";
+      const ranking = rowData[rankingKey] || "-";
+      const jumlahSiswaKelas = actualData.filter(
+        (r: any) => r.Data2 === rowData.Data2
+      ).length;
+      const semesterLabel =
+        selectedSemester === "1" ? "ganjil (I)" : "genap (II)";
+      const tahunPelajaran = latestSchoolData?.tahunPelajaran || ".../...";
+
+      y += 13;
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(14);
+      doc.text(
+        `Atas prestasinya sebagai Peringkat Kelas ke-${ranking} dari ${jumlahSiswaKelas} siswa,`,
+        centerX,
+        y,
+        { align: "center" }
+      );
+      y += 8;
+      doc.text(
+        `Pada semester ${semesterLabel} Tahun Pelajaran ${tahunPelajaran}.`,
+        centerX,
+        y,
+        { align: "center" }
+      );
+
+      // ─── TANDA TANGAN ───
+      const ttdY = pageH - margin - 46;
+      const kepsekX = margin + 45;
+      const guruX = pageW - margin - 65;
+
+      doc.setFontSize(10);
+      doc.text("Mengetahui,", kepsekX, ttdY, { align: "center" });
+      doc.text("Kepala Sekolah", kepsekX, ttdY + 5, { align: "center" });
+
+      const tanggalRapor = latestSchoolData?.tanggalRapor || "";
+      const kabKota = latestSchoolData?.kabKota || "";
+      doc.text(
+        `${kabKota}${tanggalRapor ? `, ${tanggalRapor}` : ""}`,
+        guruX,
+        ttdY,
+        { align: "center" }
+      );
+      doc.text(`Guru Kelas ${kelas}`, guruX, ttdY + 5, { align: "center" });
+
+      if (latestSchoolData?.ttdKepsek) {
+        try {
+          const compressed = await compressImageToBase64(
+            latestSchoolData.ttdKepsek,
+            800,
+            1.0
+          );
+          doc.addImage(compressed, "JPEG", kepsekX - 20, ttdY + 7, 40, 18);
+        } catch (e) {
+          console.warn("Gagal load TTD Kepsek:", e);
+        }
+      }
+
+      if (latestSchoolData?.ttdGuru) {
+        try {
+          const compressed = await compressImageToBase64(
+            latestSchoolData.ttdGuru,
+            800,
+            1.0
+          );
+          doc.addImage(compressed, "JPEG", guruX - 20, ttdY + 7, 40, 18);
+        } catch (e) {
+          console.warn("Gagal load TTD Guru:", e);
+        }
+      }
+
+      doc.setFont("helvetica", "bold");
+      const namaKepsek = latestSchoolData?.namaKepsek || "_______________";
+      const namaGuru = latestSchoolData?.namaGuru || "_______________";
+      doc.text(namaKepsek, kepsekX, ttdY + 30, { align: "center" });
+      doc.text(namaGuru, guruX, ttdY + 30, { align: "center" });
+
+      doc.setLineWidth(0.3);
+      const kepsekTextW = doc.getTextWidth(namaKepsek);
+      const guruTextW = doc.getTextWidth(namaGuru);
+      doc.line(
+        kepsekX - kepsekTextW / 2,
+        ttdY + 31,
+        kepsekX + kepsekTextW / 2,
+        ttdY + 31
+      );
+      doc.line(
+        guruX - guruTextW / 2,
+        ttdY + 31,
+        guruX + guruTextW / 2,
+        ttdY + 31
+      );
+
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(9);
+      doc.text(
+        `NIP. ${latestSchoolData?.nipKepsek || "_______________"}`,
+        kepsekX,
+        ttdY + 35,
+        { align: "center" }
+      );
+      doc.text(
+        `NIP. ${latestSchoolData?.nipGuru || "_______________"}`,
+        guruX,
+        ttdY + 35,
+        { align: "center" }
+      );
+
+      const piagamFileName = `Piagam_${namaSiswa.replace(/\s+/g, "_")}.pdf`;
+      doc.save(piagamFileName);
+    } catch (err) {
+      alert(
+        "❌ Gagal membuat Piagam: " +
+          (err instanceof Error ? err.message : "Unknown error")
+      );
+    } finally {
+      setDownloadingPiagamId(null);
+    }
+  };
+
   const downloadRaporPDF = async (rowData: any) => {
     setDownloadingId(rowData.Data1);
 
@@ -12709,7 +13486,22 @@ const RekapNilai = () => {
     });
 
     try {
-      const doc = new jsPDF();
+      // Ukuran kertas: A4 = 210x297mm, F4/Legal = 215.9x330.2mm
+      const paperConfig =
+        paperSize === "f4"
+          ? {
+              width: 215.9,
+              height: 330.2,
+              format: [215.9, 330.2] as [number, number],
+            }
+          : { width: 210, height: 297, format: "a4" as const };
+      const doc = new jsPDF({
+        orientation: "portrait",
+        unit: "mm",
+        format: paperConfig.format,
+      });
+      const PAGE_W = paperConfig.width;
+      const PAGE_H = paperConfig.height;
 
       const namaSiswa = rowData.Data1 || "-";
       let kelas = rowData.Data2 || "-";
@@ -12742,43 +13534,46 @@ const RekapNilai = () => {
       doc.setFont("helvetica", "bold");
       doc.text("LAPORAN HASIL BELAJAR (RAPOR)", 105, 20, { align: "center" });
 
-      doc.setFontSize(10);
+      doc.setFontSize(ukuranFont);
       doc.setFont("helvetica", "normal");
 
       const leftCol = 20;
-      const rightCol = 140;
+      const rightCol = 140 - (ukuranFont - 10) * 5;
+      const skala = ukuranFont / 10;
+      const lh = ukuranFont * 0.45;
       const leftColTTD = 25;
       const centerColTTD = 100;
-      const rightColTTD = 150;
+      const rightColTTD = 150 - Math.max(0, ukuranFont - 10) * 3;
       let y = 35;
 
-      const colonLeft = leftCol + 33;  // posisi titik dua kolom kiri
-const colonRight = rightCol + 30; // posisi titik dua kolom kanan
+      const colonLeft = leftCol + 33 * skala;
+      const colonRight = rightCol + 30 * skala;
 
-doc.text("Nama Peserta Didik", leftCol, y);
-doc.text(": " + namaSiswa.toUpperCase(), colonLeft, y);
-doc.text("Kelas", rightCol, y);
-doc.text(": " + kelas, colonRight, y);
+      const baris = (l1: string, v1: string, l2: string, v2: string) => {
+        const a = doc.splitTextToSize(": " + v1, rightCol - colonLeft - 3);
+        const b = doc.splitTextToSize(": " + v2, PAGE_W - colonRight - 5);
+        doc.text(l1, leftCol, y);
+        doc.text(a, colonLeft, y);
+        doc.text(l2, rightCol, y);
+        doc.text(b, colonRight, y);
+        y += Math.max(a.length, b.length) * lh + 2.5;
+      };
 
-y += 7;
-doc.text("NISN", leftCol, y);
-doc.text(`: ${nisn}`, colonLeft, y);
-doc.text("Fase", rightCol, y);
-doc.text(`: ${getFase(kelas)}`, colonRight, y);
-
-y += 7;
-doc.text("Nama Sekolah", leftCol, y);
-doc.text(": " + (latestSchoolData?.namaSekolah || "UPT SD NEGERI 2 BATANG"), colonLeft, y);
-doc.text("Semester", rightCol, y);
-doc.text(": " + selectedSemester, colonRight, y);
-
-y += 7;
-doc.text("Alamat Sekolah", leftCol, y);
-const alamatLengkap = `${latestSchoolData?.alamatSekolah || "Desa Bungeng, Kecamatan Batang"}, ${latestSchoolData?.kabKota || ""}`;
-const alamatLines = doc.splitTextToSize(": " + alamatLengkap, rightCol - colonLeft - 5);
-doc.text(alamatLines, colonLeft, y);
-doc.text("Tahun Pelajaran", rightCol, y);
-doc.text(": " + (latestSchoolData?.tahunPelajaran || "2023/2024"), colonRight, y);
+      baris("Nama Peserta Didik", namaSiswa.toUpperCase(), "Kelas", kelas);
+      baris("NISN", nisn, "Fase", getFase(kelas));
+      baris(
+        "Nama Sekolah",
+        latestSchoolData?.namaSekolah || "-",
+        "Semester",
+        selectedSemester
+      );
+      baris(
+        "Alamat Sekolah",
+        latestSchoolData?.alamatSekolah || "-",
+        "Tahun Pelajaran",
+        latestSchoolData?.tahunPelajaran || "-"
+      );
+      y -= 5;
 
       // ✅ FILTER sheet berdasarkan semester
       const semesterSheets = availableSheets.filter(
@@ -12906,7 +13701,7 @@ doc.text(": " + (latestSchoolData?.tahunPelajaran || "2023/2024"), colonRight, y
           },
         },
         styles: {
-          fontSize: 9,
+          fontSize: ukuranFont,
           cellPadding: 3,
           overflow: "linebreak",
           cellWidth: "wrap",
@@ -12928,7 +13723,7 @@ doc.text(": " + (latestSchoolData?.tahunPelajaran || "2023/2024"), colonRight, y
         }
       }
 
-      const remainingSpace = 297 - additionalY;
+      const remainingSpace = PAGE_H - additionalY;
       const estimatedTableHeight = 30;
 
       if (remainingSpace < estimatedTableHeight + 60) {
@@ -12939,7 +13734,7 @@ doc.text(": " + (latestSchoolData?.tahunPelajaran || "2023/2024"), colonRight, y
       doc.setFont("helvetica", "bold");
       doc.text("Kokurikuler", leftCol, additionalY);
       doc.setFont("helvetica", "normal");
-      additionalY += 7;
+      additionalY += 3;
 
       autoTable(doc, {
         startY: additionalY,
@@ -12956,8 +13751,8 @@ doc.text(": " + (latestSchoolData?.tahunPelajaran || "2023/2024"), colonRight, y
           0: { cellWidth: 140, halign: "left" },
         },
         styles: {
-          fontSize: 9,
-          cellPadding: 5,
+          fontSize: ukuranFont,
+          cellPadding: 2,
         },
         margin: { left: leftCol },
       });
@@ -12998,7 +13793,7 @@ doc.text(": " + (latestSchoolData?.tahunPelajaran || "2023/2024"), colonRight, y
         ekstrakurikulerData = [["-", "-"]];
       }
 
-      const remainingSpace2 = 297 - additionalY;
+      const remainingSpace2 = PAGE_H - additionalY;
       const estimatedTableHeight2 = 20 + ekstrakurikulerData.length * 8;
 
       if (remainingSpace2 < estimatedTableHeight2 + 60) {
@@ -13009,7 +13804,7 @@ doc.text(": " + (latestSchoolData?.tahunPelajaran || "2023/2024"), colonRight, y
       doc.setFont("helvetica", "bold");
       doc.text("Ekstrakurikuler", leftCol, additionalY);
       doc.setFont("helvetica", "normal");
-      additionalY += 7;
+      additionalY += 3;
 
       autoTable(doc, {
         startY: additionalY,
@@ -13027,8 +13822,8 @@ doc.text(": " + (latestSchoolData?.tahunPelajaran || "2023/2024"), colonRight, y
           1: { cellWidth: 70, halign: "left" },
         },
         styles: {
-          fontSize: 9,
-          cellPadding: 5,
+          fontSize: ukuranFont,
+          cellPadding: 2,
         },
         margin: { left: leftCol },
       });
@@ -13036,7 +13831,7 @@ doc.text(": " + (latestSchoolData?.tahunPelajaran || "2023/2024"), colonRight, y
       additionalY = doc.lastAutoTable.finalY + 10;
 
       // Identifikasi kolom ranking (SESUAIKAN dengan kolom ranking Anda!)
-      const rankingKey = "Data17"; // ⚠️ UBAH ini sesuai kolom ranking di sheet Anda
+      const rankingKey = "Data18"; // ⚠️ UBAH ini sesuai kolom ranking di sheet Anda
       const ranking = rowData[rankingKey]
         ? parseInt(rowData[rankingKey])
         : null;
@@ -13049,7 +13844,7 @@ doc.text(": " + (latestSchoolData?.tahunPelajaran || "2023/2024"), colonRight, y
       console.log("Ranking Value:", ranking);
       console.log("Generated Catatan:", catatan);
 
-      const remainingSpaceBeforeCatatan = 297 - additionalY;
+      const remainingSpaceBeforeCatatan = PAGE_H - additionalY;
       const estimatedCatatanHeight = 25;
 
       if (remainingSpaceBeforeCatatan < estimatedCatatanHeight + 60) {
@@ -13060,7 +13855,7 @@ doc.text(": " + (latestSchoolData?.tahunPelajaran || "2023/2024"), colonRight, y
       doc.setFont("helvetica", "bold");
       doc.text("Catatan Guru", leftCol, additionalY);
       doc.setFont("helvetica", "normal");
-      additionalY += 7;
+      additionalY += 3;
 
       autoTable(doc, {
         startY: additionalY,
@@ -13077,8 +13872,8 @@ doc.text(": " + (latestSchoolData?.tahunPelajaran || "2023/2024"), colonRight, y
           0: { cellWidth: 140, halign: "left" },
         },
         styles: {
-          fontSize: 9,
-          cellPadding: 5,
+          fontSize: ukuranFont,
+          cellPadding: 2,
         },
         margin: { left: leftCol },
       });
@@ -13092,8 +13887,8 @@ doc.text(": " + (latestSchoolData?.tahunPelajaran || "2023/2024"), colonRight, y
         (k: RowData) => k.Data1 === namaSiswa
       );
 
-      const requiredSpace = 170;
-      const remainingSpaceBeforeKehadiran = 297 - additionalY;
+      const requiredSpace = 140 + Math.max(0, ukuranFont - 10) * 4;
+      const remainingSpaceBeforeKehadiran = PAGE_H - additionalY;
 
       if (remainingSpaceBeforeKehadiran < requiredSpace) {
         doc.addPage();
@@ -13104,7 +13899,7 @@ doc.text(": " + (latestSchoolData?.tahunPelajaran || "2023/2024"), colonRight, y
         doc.setFont("helvetica", "bold");
         doc.text("Ketidakhadiran", leftCol, additionalY);
         doc.setFont("helvetica", "normal");
-        additionalY += 7;
+        additionalY += 3;
 
         const kehadiranStartY = additionalY;
 
@@ -13128,7 +13923,7 @@ doc.text(": " + (latestSchoolData?.tahunPelajaran || "2023/2024"), colonRight, y
             1: { cellWidth: 25, halign: "center" },
           },
           styles: {
-            fontSize: 9,
+            fontSize: ukuranFont,
             cellPadding: 3,
           },
           margin: { left: leftCol },
@@ -13137,6 +13932,7 @@ doc.text(": " + (latestSchoolData?.tahunPelajaran || "2023/2024"), colonRight, y
         const kehadiranEndY = doc.lastAutoTable.finalY;
 
         // ✅ Tabel Keputusan hanya muncul di Semester 2
+        let batasKeputusan = 0;
         if (selectedSemester === "2") {
           const keputusanX = leftCol + 75;
 
@@ -13196,36 +13992,37 @@ doc.text(": " + (latestSchoolData?.tahunPelajaran || "2023/2024"), colonRight, y
             doc.setFillColor(200, 200, 200);
             doc.rect(tX, tStartY, tW, 7, "FD");
             doc.setFont("helvetica", "bold");
-            doc.setFontSize(9);
+            doc.setFontSize(ukuranFont);
             doc.text("Keputusan", tX + tW / 2, tStartY + 5, {
               align: "center",
             });
 
             // Gambar body tabel
-            const bodyH = 30;
+            const bodyH = 6 * lh + 4;
             doc.rect(tX, tStartY + 7, tW, bodyH, "D");
+            batasKeputusan = tStartY + 7 + bodyH;
 
             doc.setFont("helvetica", "normal");
-            doc.setFontSize(9);
+            doc.setFontSize(ukuranFont);
 
             const lineX = tX + 3;
-            let lineY = tStartY + 13;
+            let lineY = tStartY + 7 + lh;
 
             doc.text("Keputusan :", lineX, lineY);
-            lineY += 5;
+            lineY += lh;
             doc.text("Berdasarkan pencapaian kompetensi pada", lineX, lineY);
-            lineY += 5;
+            lineY += lh;
             doc.text("semester ke-1 dan ke-2, peserta didik", lineX, lineY);
-            lineY += 5;
+            lineY += lh;
 
             // "Naik ke kelas : V (Lima)"
             doc.text("Naik ke kelas", lineX, lineY);
             doc.text(
               `: ${kelasBerikutRomawi} (${kelasBerikutTerbilang})`,
-              lineX + 35,
+              lineX + 35 * skala,
               lineY
             );
-            lineY += 5;
+            lineY += lh;
 
             // "Tinggal di kelas" dengan strikethrough
             const strikeText = "Tinggal di kelas";
@@ -13233,11 +14030,11 @@ doc.text(": " + (latestSchoolData?.tahunPelajaran || "2023/2024"), colonRight, y
             const strikeWidth = doc.getTextWidth(strikeText);
             doc.setLineWidth(0.4);
             doc.line(lineX, lineY - 1, lineX + strikeWidth, lineY - 1);
-            doc.text(": -", lineX + 35, lineY);
+            doc.text(": -", lineX + 35 * skala, lineY);
           } else {
             // Kelas 6 atau tidak diketahui: pakai template lama
             doc.setFont("helvetica", "bold");
-            doc.text("Keputusan", keputusanX, additionalY - 7);
+            doc.text("Keputusan", keputusanX, additionalY - 3);
             doc.setFont("helvetica", "normal");
 
             autoTable(doc, {
@@ -13266,7 +14063,7 @@ doc.text(": " + (latestSchoolData?.tahunPelajaran || "2023/2024"), colonRight, y
                 0: { cellWidth: 105, halign: "left" },
               },
               styles: {
-                fontSize: 9,
+                fontSize: ukuranFont,
                 cellPadding: 4,
                 overflow: "linebreak",
               },
@@ -13275,15 +14072,17 @@ doc.text(": " + (latestSchoolData?.tahunPelajaran || "2023/2024"), colonRight, y
           }
         }
 
-        additionalY = Math.max(kehadiranEndY, doc.lastAutoTable.finalY) + 15;
+        additionalY =
+          Math.max(kehadiranEndY, doc.lastAutoTable.finalY, batasKeputusan) + 2;
       }
 
       const ttdY = additionalY;
-      doc.setFontSize(10);
+      doc.setFontSize(ukuranFont);
       doc.setFont("helvetica", "normal");
 
       const tanggalRapor = latestSchoolData?.tanggalRapor || "23 Desember 2023";
-      doc.text(`Bungeng, ${tanggalRapor}`, rightColTTD, ttdY + 10, {
+      const kabKota = latestSchoolData?.kabKota || "Bungeng";
+      doc.text(`${kabKota}, ${tanggalRapor}`, rightColTTD, ttdY + 10, {
         align: "left",
       });
 
@@ -13291,7 +14090,7 @@ doc.text(": " + (latestSchoolData?.tahunPelajaran || "2023/2024"), colonRight, y
       doc.text("Orang Tua / Wali,", leftColTTD, ttdY + 15);
       doc.text(namaOrtu || "_______________", leftColTTD, ttdY + 40);
 
-      doc.setFontSize(10);
+      doc.setFontSize(ukuranFont);
       doc.text("Wali Kelas,", rightColTTD, ttdY + 15);
 
       if (latestSchoolData?.ttdGuru) {
@@ -13316,16 +14115,16 @@ doc.text(": " + (latestSchoolData?.tahunPelajaran || "2023/2024"), colonRight, y
       doc.line(rightColTTD, ttdY + 41, rightColTTD + guruTextWidth, ttdY + 41);
 
       doc.setFont("helvetica", "normal");
-      doc.setFontSize(9);
+      doc.setFontSize(ukuranFont);
       doc.text(
         `NIP. ${latestSchoolData?.nipGuru || "_______________"}`,
         rightColTTD,
         ttdY + 45
       );
 
-      const kepsekY = ttdY + 55;
+      const kepsekY = ttdY + 50;
 
-      doc.setFontSize(10);
+      doc.setFontSize(ukuranFont);
       doc.setFont("helvetica", "normal");
       doc.text("Mengetahui,", centerColTTD, kepsekY, { align: "center" });
       doc.text("Kepala Sekolah", centerColTTD, kepsekY + 5, {
@@ -13366,7 +14165,7 @@ doc.text(": " + (latestSchoolData?.tahunPelajaran || "2023/2024"), colonRight, y
       );
 
       doc.setFont("helvetica", "normal");
-      doc.setFontSize(9);
+      doc.setFontSize(ukuranFont);
       doc.text(
         `NIP. ${latestSchoolData?.nipKepsek || "_______________"}`,
         centerColTTD,
@@ -13437,16 +14236,24 @@ doc.text(": " + (latestSchoolData?.tahunPelajaran || "2023/2024"), colonRight, y
     "Data15",
     "Data16",
     "Data17",
+    "Data18",
   ];
 
   const hiddenHeaders = new Set(["Data2", "Data3", "Data4", "Data5"]);
 
-  const fixedKeepHeaders = new Set(["Data1", "Data15", "Data16", "Data17"]);
+  const fixedKeepHeaders = new Set(["Data1", "Data16", "Data17", "Data18"]);
 
   const headers = allHeaders.filter((h) => {
-    if (hiddenHeaders.has(h)) return false; // ← sembunyikan kolom ini
-    if (fixedKeepHeaders.has(h)) return true;
+    if (hiddenHeaders.has(h)) {
+      console.log(`${h} → DISEMBUNYIKAN`);
+      return false;
+    }
+    if (fixedKeepHeaders.has(h)) {
+      console.log(`${h} → LOLOS (fixedKeep)`);
+      return true;
+    }
     const dispH = (data[0]?.[h] || "").trim();
+    console.log(`${h} → nilai header: "${dispH}"`);
     return (
       dispH !== "" &&
       dispH !== h &&
@@ -13456,7 +14263,13 @@ doc.text(": " + (latestSchoolData?.tahunPelajaran || "2023/2024"), colonRight, y
     );
   });
 
-  const displayHeaders = headers.map((header) => data[0][header] || "");
+  console.log("Headers final:", headers);
+
+  const displayHeaders = headers.map((header) => {
+    const val = data[0][header];
+    console.log(`Header ${header} → "${val}"`); // debug sementara
+    return val || header; // fallback ke nama key jika kosong
+  });
   const actualData = data.slice(1);
 
   const filteredData =
@@ -13479,6 +14292,44 @@ doc.text(": " + (latestSchoolData?.tahunPelajaran || "2023/2024"), colonRight, y
 
       {/* ✅ TAMBAH: Filter Semester DAN Kelas */}
       <div style={{ textAlign: "center", marginBottom: "15px" }}>
+        <label style={{ fontSize: "14px", color: "#666", marginRight: "10px" }}>
+          Ukuran Font:
+        </label>
+        <select
+          value={ukuranFont}
+          onChange={(e) => setUkuranFont(Number(e.target.value))}
+          style={{
+            padding: "10px 15px",
+            fontSize: "16px",
+            marginRight: "20px",
+          }}
+        >
+          {[8, 9, 10, 11, 12, 13, 14].map((n) => (
+            <option key={n} value={n}>
+              {n}
+            </option>
+          ))}
+        </select>
+        <label style={{ fontSize: "14px", color: "#666", marginRight: "10px" }}>
+          Ukuran Kertas:
+        </label>
+        <select
+          value={paperSize}
+          onChange={(e) => setPaperSize(e.target.value as "a4" | "f4")}
+          style={{
+            padding: "10px 15px",
+            fontSize: "16px",
+            borderRadius: "4px",
+            border: "1px solid #ddd",
+            minWidth: "130px",
+            cursor: "pointer",
+            backgroundColor: "white",
+            marginRight: "20px",
+          }}
+        >
+          <option value="a4">A4 (Letter)</option>
+          <option value="f4">F4 / Legal</option>
+        </select>
         <label style={{ fontSize: "14px", color: "#666", marginRight: "10px" }}>
           Semester:
         </label>
@@ -13808,6 +14659,39 @@ doc.text(": " + (latestSchoolData?.tahunPelajaran || "2023/2024"), colonRight, y
                     >
                       {downloadingSampulId === row.Data1 ? "⏳" : "🖨️ Sampul"}
                     </button>
+                    {(() => {
+                      const rankingVal = parseInt(row.Data18);
+                      if (isNaN(rankingVal) || rankingVal > 5) return null;
+                      return (
+                        <button
+                          onClick={() => downloadPiagamPDF(row)}
+                          disabled={downloadingPiagamId === row.Data1}
+                          style={{
+                            padding: "6px 12px",
+                            backgroundColor:
+                              downloadingPiagamId === row.Data1
+                                ? "#ccc"
+                                : "#9C27B0",
+                            color: "white",
+                            border: "none",
+                            borderRadius: "4px",
+                            cursor:
+                              downloadingPiagamId === row.Data1
+                                ? "not-allowed"
+                                : "pointer",
+                            fontSize: "11px",
+                            fontWeight: "bold",
+                            whiteSpace: "nowrap",
+                            width: "80px",
+                          }}
+                        >
+                          {downloadingPiagamId === row.Data1
+                            ? "⏳"
+                            : "🏆 Piagam"}
+                        </button>
+                      );
+                    })()}
+
                     <button
                       onClick={() => setPreviewSiswa(row)}
                       style={{
@@ -13831,7 +14715,7 @@ doc.text(": " + (latestSchoolData?.tahunPelajaran || "2023/2024"), colonRight, y
             ))}
             {(() => {
               // Kolom nilai dimulai dari Data6 (index 5 di headers)
-              const excludeKeys = ["Data17"];
+              const excludeKeys = ["Data18"];
               const nilaiHeaders = headers
                 .slice(1)
                 .filter((h) => !excludeKeys.includes(h));
@@ -13878,7 +14762,7 @@ doc.text(": " + (latestSchoolData?.tahunPelajaran || "2023/2024"), colonRight, y
 
               // Kolom mapel murni (tidak termasuk Data15, Data16, Data17)
               const mapelOnlyHeaders = nilaiHeaders.filter(
-                (h) => !["Data15", "Data16"].includes(h)
+                (h) => !["Data16", "Data17", "Data18"].includes(h)
               );
 
               // Hitung horizontal untuk kolom Data15 dan Data16
@@ -14014,22 +14898,10 @@ doc.text(": " + (latestSchoolData?.tahunPelajaran || "2023/2024"), colonRight, y
                 return vals.length > 0 ? Math.min(...vals) : "";
               });
 
-              // Gabungkan base values dengan horizontal untuk Data15/Data16
               const jumlahFinal = nilaiHeaders.map((h) => {
-                if (h === "Data15") {
-                  const vals = filteredData
-                    .map((row) => {
-                      const v = mapelOnlyHeaders
-                        .map((mh) => parseFloat(row[mh]))
-                        .filter((v) => !isNaN(v));
-                      return v.length > 0 ? v.reduce((a, b) => a + b, 0) : null;
-                    })
-                    .filter((v) => v !== null) as number[];
-                  return vals.length > 0 ? vals.reduce((a, b) => a + b, 0) : "";
-                }
                 if (h === "Data16") {
-                  // Total jumlah semua siswa dibagi jumlah mapel
-                  const totalJumlah = filteredData
+                  // Data16=JUMLAH: total jumlah mapel per siswa dijumlahkan
+                  const perSiswa = filteredData
                     .map((row) => {
                       const v = mapelOnlyHeaders
                         .map((mh) => parseFloat(row[mh]))
@@ -14037,9 +14909,24 @@ doc.text(": " + (latestSchoolData?.tahunPelajaran || "2023/2024"), colonRight, y
                       return v.length > 0 ? v.reduce((a, b) => a + b, 0) : null;
                     })
                     .filter((v) => v !== null) as number[];
-                  const grandTotal = totalJumlah.reduce((a, b) => a + b, 0);
-                  return mapelOnlyHeaders.length > 0
-                    ? (grandTotal / mapelOnlyHeaders.length).toFixed(2)
+                  return perSiswa.length > 0
+                    ? perSiswa.reduce((a, b) => a + b, 0)
+                    : "";
+                }
+                if (h === "Data17") {
+                  // Data17=RATA-RATA: rata-rata dari jumlah per siswa
+                  const perSiswa = filteredData
+                    .map((row) => {
+                      const v = mapelOnlyHeaders
+                        .map((mh) => parseFloat(row[mh]))
+                        .filter((v) => !isNaN(v));
+                      return v.length > 0 ? v.reduce((a, b) => a + b, 0) : null;
+                    })
+                    .filter((v) => v !== null) as number[];
+                  return perSiswa.length > 0
+                    ? (
+                        perSiswa.reduce((a, b) => a + b, 0) / perSiswa.length
+                      ).toFixed(2)
                     : "";
                 }
                 const idx = mapelOnlyHeaders.indexOf(h);
@@ -14047,36 +14934,38 @@ doc.text(": " + (latestSchoolData?.tahunPelajaran || "2023/2024"), colonRight, y
               });
 
               const rataRataFinal = nilaiHeaders.map((h) => {
-                if (h === "Data15") {
-                  // Jumlah semua rata-rata per mapel
-                  const totalRataMapel = mapelOnlyHeaders.reduce((sum, mh) => {
-                    const vals = filteredData
-                      .map((row: RowData) => parseFloat(row[mh]))
-                      .filter((v) => !isNaN(v));
-                    const avg =
-                      vals.length > 0
-                        ? vals.reduce((a, b) => a + b, 0) / vals.length
-                        : 0;
-                    return sum + avg;
-                  }, 0);
-                  return mapelOnlyHeaders.length > 0
-                    ? totalRataMapel.toFixed(2)
+                if (h === "Data16") {
+                  // Data16=JUMLAH: rata-rata dari jumlah per siswa
+                  const perSiswa = filteredData
+                    .map((row) => {
+                      const v = mapelOnlyHeaders
+                        .map((mh) => parseFloat(row[mh]))
+                        .filter((v) => !isNaN(v));
+                      return v.length > 0 ? v.reduce((a, b) => a + b, 0) : null;
+                    })
+                    .filter((v) => v !== null) as number[];
+                  return perSiswa.length > 0
+                    ? (
+                        perSiswa.reduce((a, b) => a + b, 0) / perSiswa.length
+                      ).toFixed(2)
                     : "";
                 }
-                if (h === "Data16") {
-                  // Jumlah rata-rata semua mapel dibagi jumlah mapel
-                  const totalRataMapel = mapelOnlyHeaders.reduce((sum, mh) => {
-                    const vals = filteredData
-                      .map((row: RowData) => parseFloat(row[mh]))
-                      .filter((v) => !isNaN(v));
-                    const avg =
-                      vals.length > 0
-                        ? vals.reduce((a, b) => a + b, 0) / vals.length
-                        : 0;
-                    return sum + avg;
-                  }, 0);
-                  return mapelOnlyHeaders.length > 0
-                    ? (totalRataMapel / mapelOnlyHeaders.length).toFixed(2)
+                if (h === "Data17") {
+                  // Data17=RATA-RATA: rata-rata dari rata-rata per siswa
+                  const perSiswa = filteredData
+                    .map((row) => {
+                      const v = mapelOnlyHeaders
+                        .map((mh) => parseFloat(row[mh]))
+                        .filter((v) => !isNaN(v));
+                      return v.length > 0
+                        ? v.reduce((a, b) => a + b, 0) / v.length
+                        : null;
+                    })
+                    .filter((v) => v !== null) as number[];
+                  return perSiswa.length > 0
+                    ? (
+                        perSiswa.reduce((a, b) => a + b, 0) / perSiswa.length
+                      ).toFixed(2)
                     : "";
                 }
                 const idx = mapelOnlyHeaders.indexOf(h);
@@ -14084,36 +14973,36 @@ doc.text(": " + (latestSchoolData?.tahunPelajaran || "2023/2024"), colonRight, y
               });
 
               const dayaSerapFinal = nilaiHeaders.map((h) => {
-                if (h === "Data15") {
-                  // Jumlah daya serap per mapel (rata-rata per mapel dalam %)
-                  const totalDayaSerap = mapelOnlyHeaders.reduce((sum, mh) => {
-                    const vals = filteredData
-                      .map((row: RowData) => parseFloat(row[mh]))
-                      .filter((v) => !isNaN(v));
-                    const avg =
-                      vals.length > 0
-                        ? vals.reduce((a, b) => a + b, 0) / vals.length
-                        : 0;
-                    return sum + avg;
-                  }, 0);
-                  return mapelOnlyHeaders.length > 0
-                    ? `${Math.round(totalDayaSerap)}%`
+                if (h === "Data16") {
+                  const perSiswa = filteredData
+                    .map((row) => {
+                      const v = mapelOnlyHeaders
+                        .map((mh) => parseFloat(row[mh]))
+                        .filter((v) => !isNaN(v));
+                      return v.length > 0 ? v.reduce((a, b) => a + b, 0) : null;
+                    })
+                    .filter((v) => v !== null) as number[];
+                  return perSiswa.length > 0
+                    ? `${Math.round(
+                        perSiswa.reduce((a, b) => a + b, 0) / perSiswa.length
+                      )}%`
                     : "";
                 }
-                if (h === "Data16") {
-                  // Rata-rata daya serap semua mapel dibagi jumlah mapel
-                  const totalDayaSerap = mapelOnlyHeaders.reduce((sum, mh) => {
-                    const vals = filteredData
-                      .map((row: RowData) => parseFloat(row[mh]))
-                      .filter((v) => !isNaN(v));
-                    const avg =
-                      vals.length > 0
-                        ? vals.reduce((a, b) => a + b, 0) / vals.length
-                        : 0;
-                    return sum + avg;
-                  }, 0);
-                  return mapelOnlyHeaders.length > 0
-                    ? `${Math.round(totalDayaSerap / mapelOnlyHeaders.length)}%`
+                if (h === "Data17") {
+                  const perSiswa = filteredData
+                    .map((row) => {
+                      const v = mapelOnlyHeaders
+                        .map((mh) => parseFloat(row[mh]))
+                        .filter((v) => !isNaN(v));
+                      return v.length > 0
+                        ? v.reduce((a, b) => a + b, 0) / v.length
+                        : null;
+                    })
+                    .filter((v) => v !== null) as number[];
+                  return perSiswa.length > 0
+                    ? `${Math.round(
+                        perSiswa.reduce((a, b) => a + b, 0) / perSiswa.length
+                      )}%`
                     : "";
                 }
                 const idx = mapelOnlyHeaders.indexOf(h);
@@ -14121,34 +15010,30 @@ doc.text(": " + (latestSchoolData?.tahunPelajaran || "2023/2024"), colonRight, y
               });
 
               const nilaiTerbesarFinal = nilaiHeaders.map((h) => {
-                if (h === "Data15") {
-                  // Nilai terbesar dari jumlah nilai per siswa
-                  const perSiswaJumlah = filteredData
-                    .map((row: RowData) => {
-                      const v = mapelOnlyHeaders
-                        .map((mh) => parseFloat(row[mh]))
-                        .filter((v) => !isNaN(v));
-                      return v.length > 0 ? v.reduce((a, b) => a + b, 0) : null;
-                    })
-                    .filter((v) => v !== null) as number[];
-                  return perSiswaJumlah.length > 0
-                    ? Math.max(...perSiswaJumlah)
-                    : "";
-                }
                 if (h === "Data16") {
-                  // Nilai terbesar dari rata-rata per siswa
-                  const perSiswaRata = filteredData
-                    .map((row: RowData) => {
-                      const v = mapelOnlyHeaders
-                        .map((mh) => parseFloat(row[mh]))
-                        .filter((v) => !isNaN(v));
-                      return v.length > 0
-                        ? v.reduce((a, b) => a + b, 0) / v.length
-                        : null;
-                    })
-                    .filter((v) => v !== null) as number[];
-                  return perSiswaRata.length > 0
-                    ? Math.max(...perSiswaRata).toFixed(2)
+                  const sumOfMax = mapelOnlyHeaders.reduce((sum, mh) => {
+                    const vals = filteredData
+                      .map((row) => parseFloat(row[mh]))
+                      .filter((v) => !isNaN(v));
+                    return sum + (vals.length > 0 ? Math.max(...vals) : 0);
+                  }, 0);
+                  return sumOfMax > 0 ? sumOfMax : "";
+                }
+                if (h === "Data17") {
+                  const sumOfMax = mapelOnlyHeaders.reduce((sum, mh) => {
+                    const vals = filteredData
+                      .map((row) => parseFloat(row[mh]))
+                      .filter((v) => !isNaN(v));
+                    return sum + (vals.length > 0 ? Math.max(...vals) : 0);
+                  }, 0);
+                  const activeMapelCount = mapelOnlyHeaders.filter((mh) => {
+                    const vals = filteredData
+                      .map((row) => parseFloat(row[mh]))
+                      .filter((v) => !isNaN(v));
+                    return vals.length > 0 && Math.max(...vals) > 0;
+                  }).length;
+                  return activeMapelCount > 0
+                    ? (sumOfMax / activeMapelCount).toFixed(2)
                     : "";
                 }
                 const idx = mapelOnlyHeaders.indexOf(h);
@@ -14156,33 +15041,30 @@ doc.text(": " + (latestSchoolData?.tahunPelajaran || "2023/2024"), colonRight, y
               });
 
               const nilaiTerkecilFinal = nilaiHeaders.map((h) => {
-                if (h === "Data15") {
-                  // Jumlah semua nilai terkecil per mapel
-                  const totalTerkecil = mapelOnlyHeaders.reduce((sum, mh) => {
-                    const vals = filteredData
-                      .map((row: RowData) => parseFloat(row[mh]))
-                      .filter((v) => !isNaN(v));
-                    const min = vals.length > 0 ? Math.min(...vals) : 0;
-                    return sum + min;
-                  }, 0);
-                  return mapelOnlyHeaders.length > 0
-                    ? String(totalTerkecil)
-                    : "";
-                }
                 if (h === "Data16") {
-                  // Nilai terkecil dari rata-rata per siswa
-                  const perSiswaRata = filteredData
-                    .map((row: RowData) => {
-                      const v = mapelOnlyHeaders
-                        .map((mh) => parseFloat(row[mh]))
-                        .filter((v) => !isNaN(v));
-                      return v.length > 0
-                        ? v.reduce((a, b) => a + b, 0) / v.length
-                        : null;
-                    })
-                    .filter((v) => v !== null) as number[];
-                  return perSiswaRata.length > 0
-                    ? Math.min(...perSiswaRata).toFixed(2)
+                  const sumOfMin = mapelOnlyHeaders.reduce((sum, mh) => {
+                    const vals = filteredData
+                      .map((row) => parseFloat(row[mh]))
+                      .filter((v) => !isNaN(v));
+                    return sum + (vals.length > 0 ? Math.min(...vals) : 0);
+                  }, 0);
+                  return sumOfMin >= 0 ? String(sumOfMin) : "";
+                }
+                if (h === "Data17") {
+                  const sumOfMin = mapelOnlyHeaders.reduce((sum, mh) => {
+                    const vals = filteredData
+                      .map((row) => parseFloat(row[mh]))
+                      .filter((v) => !isNaN(v));
+                    return sum + (vals.length > 0 ? Math.min(...vals) : 0);
+                  }, 0);
+                  const activeMapelCount = mapelOnlyHeaders.filter((mh) => {
+                    const vals = filteredData
+                      .map((row) => parseFloat(row[mh]))
+                      .filter((v) => !isNaN(v));
+                    return vals.length > 0;
+                  }).length;
+                  return activeMapelCount > 0
+                    ? (sumOfMin / activeMapelCount).toFixed(2)
                     : "";
                 }
                 const idx = mapelOnlyHeaders.indexOf(h);
