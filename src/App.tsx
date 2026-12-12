@@ -58,7 +58,7 @@ interface KehadiranData {
 }
 
 const endpoint =
-  "https://script.google.com/macros/s/AKfycbyFwaOPIo3fGxX1kz9-ct5xiEVsDaYWinEKxJsiF812ukw2XQ2tngiYBK72_K_IWCWl/exec";
+  "https://script.google.com/macros/s/AKfycbzwMbR8e0K51ZhvOm0X2LzrWac4k7WBuN315nnUWLW0Z75KCL1V8mUOFoqxH6Z8W2mY/exec";
 
 const throttle = (func: Function, delay: number) => {
   let timeoutId: ReturnType<typeof setTimeout> | null = null;
@@ -859,7 +859,7 @@ const InputNilai = () => {
     const sas = !isNaN(nilaiSAS) ? nilaiSAS : 0;
 
     const nilaiRapor = (sas * 2 + avgTP + avgBAB) / 4;
-    return parseFloat(nilaiRapor.toFixed(2)).toString();
+    return nilaiRapor.toFixed(2);
   };
 
   const handleInputChange = (
@@ -999,6 +999,24 @@ const InputNilai = () => {
     setIsSaving(true);
 
     const updates: Array<{ rowIndex: number; values: string[] }> = [];
+
+    // Hitung ulang nilai rapor semua siswa
+    const cols = [
+      ...Array.from({ length: 15 }, (_, i) => `Data${i + 5}`),
+      "Data22",
+    ];
+    actualData.forEach((r) => {
+      r.Data24 = cols.some((c) => String(r[c] ?? "") !== "")
+        ? calculateNilaiRapor(r)
+        : "";
+    });
+
+    // Hitung ulang ranking
+    const semua = actualData.map((r) => Number(r.Data24));
+    actualData.forEach((r) => {
+      const n = Number(r.Data24);
+      r.Data25 = n > 0 ? String(semua.filter((x) => x > n).length + 1) : "";
+    });
 
     // ✅ Kirim SEMUA baris (bukan hanya changedRows) agar ranking sinkron
     actualData.forEach((rowData: any, rowIndex: number) => {
@@ -1819,9 +1837,9 @@ const InputNilai = () => {
           const x = colPositions[idx + 1];
           const w = colWidths[idx + 1];
           const value =
-            row[header] !== undefined && row[header] !== null
-              ? String(row[header])
-              : "";
+            header === "Data24" && row[header]
+              ? Number(row[header]).toFixed(2).replace(".", ",")
+              : String(row[header] ?? "");
           const isNama = header === "Data4";
 
           doc.text(
@@ -2889,7 +2907,9 @@ const InputNilai = () => {
                             textAlign: header === "Data4" ? "left" : "center",
                           }}
                         >
-                          {row[header] || ""}
+                          {header === "Data24" && row[header]
+                            ? Number(row[header]).toFixed(2).replace(".", ",")
+                            : row[header] || ""}
                         </div>
                       ) : (
                         <input
@@ -9901,84 +9921,55 @@ const DataSiswa = () => {
     }
   };
 
-  const handleBulkDelete = async () => {
-    if (selectedRows.size === 0) return;
-
-    const sortedIndexes = Array.from(selectedRows).sort((a, b) => b - a);
-    const selectedNames = sortedIndexes
-      .map((i) => actualData[i]?.Data1 || "")
-      .filter(Boolean);
-
-    const confirmation = window.confirm(
-      `⚠️ Hapus ${selectedRows.size} siswa sekaligus?\n\n${selectedNames.join(
-        "\n"
-      )}\n\n` +
-        (deleteNilaiBulk
-          ? "⚠️ Nilai di Input Nilai JUGA akan dikosongkan!"
-          : "ℹ️ Nilai di Input Nilai TIDAK akan dihapus.")
-    );
-    if (!confirmation) return;
-
+  const hapusSiswa = async (indexes: number[], hapusNilai: boolean) => {
+    const rows = indexes.map((i) => actualData[i]);
     setIsDeletingBulk(true);
 
     try {
-      // ✅ Kumpulkan semua data yang diperlukan
-      const rowIndexes = sortedIndexes.map(
-        (i) => Number(actualData[i]._rowIndex) || i + 3
-      );
-
-      const siswaList = sortedIndexes.map((i) => ({
-        nama: actualData[i].Data1,
-        kelas: actualData[i].Data2,
-      }));
-
-      // ✅ Kirim SATU request untuk semua
-      const response = await fetch(endpoint, {
+      const res = await fetch(endpoint, {
         method: "POST",
         headers: { "Content-Type": "text/plain;charset=utf-8" },
         body: JSON.stringify({
           action: "delete_siswa_bulk",
-          rowIndexes,
-          deleteNilai: deleteNilaiBulk,
-          siswaList,
+          rowIndexes: indexes.map(
+            (i) => Number(actualData[i]._rowIndex) || i + 3
+          ),
+          deleteNilai: hapusNilai,
+          siswaList: rows.map((r) => ({ nama: r.Data1, kelas: r.Data2 })),
         }),
       });
-
-      if (!response.ok)
-        throw new Error(`HTTP error! status: ${response.status}`);
-
-      const result = await response.json();
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const result = await res.json();
       if (!result.success) throw new Error(result.error || "Gagal menghapus");
 
-      // ✅ Update UI
-      const selectedSet = new Set(sortedIndexes);
-      const newData = [
-        data[0],
-        ...actualData.filter((_, i) => !selectedSet.has(i)),
-      ];
+      const newData = [data[0], ...actualData.filter((r) => !rows.includes(r))];
       setData(newData);
       await idbSave("siswaData", newData);
-
       setSelectedRows(new Set());
+      setDeleteNilai({});
       setDeleteNilaiBulk(false);
-
-      if (deleteNilaiBulk) {
-        alert(
-          `✅ ${result.deletedCount} siswa berhasil dihapus!\n\n` +
-            `🗑️ Nilai dikosongkan dari ${result.affectedMapelSheets} sheet mapel.`
-        );
-      } else {
-        alert(`✅ ${result.deletedCount} siswa berhasil dihapus!`);
-      }
-
-      loadDataFromServer(false);
+      alert(
+        `✅ ${result.deletedCount} siswa dihapus.` +
+          (hapusNilai
+            ? `\nNilai dikosongkan di ${result.affectedMapelSheets} sheet.`
+            : "")
+      );
       setTimeout(() => refreshRekapData(true), 2000);
     } catch (err) {
-      alert(
-        "❌ Error: " + (err instanceof Error ? err.message : "Unknown error")
-      );
+      alert("❌ " + (err instanceof Error ? err.message : "Unknown error"));
     } finally {
       setIsDeletingBulk(false);
+      loadDataFromServer(false);
+    }
+  };
+
+  const handleBulkDelete = () => {
+    if (selectedRows.size === 0) return;
+    const info = deleteNilaiBulk
+      ? "Nilai JUGA dihapus."
+      : "Nilai TIDAK dihapus.";
+    if (window.confirm(`Hapus ${selectedRows.size} siswa? ${info}`)) {
+      hapusSiswa(Array.from(selectedRows), deleteNilaiBulk);
     }
   };
 
@@ -10168,73 +10159,11 @@ const DataSiswa = () => {
     }
   };
 
-  const handleDelete = async (rowIndex: number) => {
-    const rowData = actualData[rowIndex];
+  const handleDelete = (rowIndex: number) => {
     const hapusNilai = deleteNilai[rowIndex] || false;
-
-    const confirmation = window.confirm(
-      `Apakah Anda yakin ingin menghapus data siswa ini?\n\nNama: ${rowData.Data1}\nKelas: ${rowData.Data2}\n\n` +
-        (hapusNilai
-          ? "⚠️ Nilai di halaman Input Nilai JUGA akan dikosongkan!"
-          : "ℹ️ Nilai di halaman Input Nilai TIDAK akan dihapus.")
-    );
-    if (!confirmation) return;
-
-    setIsSaving(true);
-
-    try {
-      const requestBody = {
-        action: "delete_row",
-        sheetName: "DataSiswa",
-        rowIndex: Number(rowData._rowIndex) || rowIndex + 3,
-        deleteNilai: hapusNilai,
-        namaSiswa: rowData.Data1,
-        kelas: rowData.Data2,
-      };
-
-      // ✅ Tunggu server selesai dulu (termasuk hapus nilai jika dicentang)
-      const response = await fetch(endpoint, {
-        method: "POST",
-        headers: { "Content-Type": "text/plain;charset=utf-8" },
-        body: JSON.stringify(requestBody),
-      });
-
-      if (!response.ok)
-        throw new Error(`HTTP error! status: ${response.status}`);
-
-      const result = await response.json();
-      if (!result.success) throw new Error(result.error || "Gagal menghapus");
-
-      // ✅ Update UI setelah server confirm berhasil
-      const newData = [data[0], ...actualData.filter((_, i) => i !== rowIndex)];
-      setData(newData);
-      await idbSave("siswaData", newData);
-
-      setDeleteNilai((prev) => {
-        const updated = { ...prev };
-        delete updated[rowIndex];
-        return updated;
-      });
-
-      // ✅ Alert muncul setelah semua proses selesai
-      if (hapusNilai) {
-        alert(
-          `✅ Data siswa "${rowData.Data1}" berhasil dihapus!\n\n` +
-            `🗑️ Nilai juga berhasil dikosongkan dari ${result.affectedMapelSheets} sheet mapel.`
-        );
-      } else {
-        alert(`✅ Data siswa "${rowData.Data1}" berhasil dihapus!`);
-      }
-
-      loadDataFromServer(false);
-      setTimeout(() => refreshRekapData(true), 2000);
-    } catch (err) {
-      alert(
-        "❌ Error menghapus data: " +
-          (err instanceof Error ? err.message : "Unknown error")
-      );
-    } finally {
-      setIsSaving(false);
+    const info = hapusNilai ? "Nilai JUGA dihapus." : "Nilai TIDAK dihapus.";
+    if (window.confirm(`Hapus ${actualData[rowIndex].Data1}? ${info}`)) {
+      hapusSiswa([rowIndex], hapusNilai);
     }
   };
 
@@ -10832,6 +10761,32 @@ const DataSiswa = () => {
           </tbody>
         </table>
       </div>
+      {isDeletingBulk && (
+        <div
+          style={{
+            position: "fixed",
+            inset: 0,
+            background: "rgba(0,0,0,0.6)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            zIndex: 2000,
+          }}
+        >
+          <div
+            style={{
+              background: "white",
+              borderRadius: 8,
+              padding: 24,
+              textAlign: "center",
+            }}
+          >
+            ⏳ Menghapus data...
+            <br />
+            <small>Jangan tutup halaman.</small>
+          </div>
+        </div>
+      )}
       {importSiswaPreview && (
         <div
           style={{
@@ -11359,7 +11314,7 @@ const PreviewRaporModal: React.FC<{
         if (ekstrakurikuler.length === 0)
           ekstrakurikuler.push({ nama: "-", ket: "-" });
 
-        const ranking = rowData?.Data17 ? parseInt(rowData.Data17) : null;
+        const ranking = rowData?.Data18 ? parseInt(rowData.Data18) : null;
 
         setPreviewData({
           nilaiMapel: deskripsiResults,
