@@ -38,6 +38,7 @@ interface SchoolData {
   alamatSekolah: string;
   kodePos: string;
   desaKelurahan: string;
+  kecamatan: string;
   kabKota: string;
   provinsi: string;
   tahunPelajaran: string; // ✅ TAMBAHAN BARU
@@ -58,7 +59,7 @@ interface KehadiranData {
 }
 
 const endpoint =
-  "https://script.google.com/macros/s/AKfycbzwMbR8e0K51ZhvOm0X2LzrWac4k7WBuN315nnUWLW0Z75KCL1V8mUOFoqxH6Z8W2mY/exec";
+  "https://script.google.com/macros/s/AKfycbxhKNHYFyxLrVmR_iJjQV3LzI0TRw6hPMCSE3CQcZbLlkB6mKGsLad3CpNDvDPbydn5/exec";
 
 const throttle = (func: Function, delay: number) => {
   let timeoutId: ReturnType<typeof setTimeout> | null = null;
@@ -3740,6 +3741,7 @@ const DataSekolah = () => {
   const [alamatSekolah, setAlamatSekolah] = useState("");
   const [kodePos, setKodePos] = useState("");
   const [desaKelurahan, setDesaKelurahan] = useState("");
+  const [kecamatan, setKecamatan] = useState("");
   const [kabKota, setKabKota] = useState("");
   const [provinsi, setProvinsi] = useState("");
   const [tahunPelajaran, setTahunPelajaran] = useState(""); // ✅ TAMBAHAN BARU
@@ -3762,6 +3764,7 @@ const DataSekolah = () => {
         setAlamatSekolah(cached.alamatSekolah || "");
         setKodePos(cached.kodePos || "");
         setDesaKelurahan(cached.desaKelurahan || "");
+        setKecamatan(cached.kecamatan || "");
         setKabKota(cached.kabKota || "");
         setProvinsi(cached.provinsi || "");
         setTahunPelajaran(cached.tahunPelajaran || "");
@@ -3794,6 +3797,7 @@ const DataSekolah = () => {
           setAlamatSekolah(record.alamatSekolah || "");
           setKodePos(record.kodePos || "");
           setDesaKelurahan(record.desaKelurahan || "");
+          setKecamatan(record.kecamatan || "");
           setKabKota(record.kabKota || "");
           setProvinsi(record.provinsi || "");
           setTahunPelajaran(record.tahunPelajaran || "");
@@ -3840,6 +3844,7 @@ const DataSekolah = () => {
       alamatSekolah,
       kodePos,
       desaKelurahan,
+      kecamatan,
       kabKota,
       provinsi,
       tahunPelajaran, // ✅ TAMBAHAN BARU
@@ -3902,6 +3907,7 @@ const DataSekolah = () => {
       alamatSekolah,
       kodePos,
       desaKelurahan,
+      kecamatan,
       kabKota,
       provinsi,
       tahunPelajaran,
@@ -4085,6 +4091,25 @@ const DataSekolah = () => {
               }}
             />
           </div>
+
+          <input
+            type="text"
+            placeholder="Kecamatan"
+            value={kecamatan}
+            onChange={(e) => {
+              setKecamatan(e.target.value);
+              checkChanges("kecamatan", e.target.value);
+            }}
+            disabled={isSaving || !isEditing}
+            style={{
+              width: "100%",
+              padding: "10px",
+              border: "1px solid #ddd",
+              borderRadius: "4px",
+              marginTop: "8px",
+              boxSizing: "border-box",
+            }}
+          />
 
           <div
             style={{
@@ -4686,6 +4711,7 @@ const DataSekolah = () => {
                   setAlamatSekolah(init.alamatSekolah || "");
                   setKodePos(init.kodePos || "");
                   setDesaKelurahan(init.desaKelurahan || "");
+                  setKecamatan(init.kecamatan || "");
                   setKabKota(init.kabKota || "");
                   setProvinsi(init.provinsi || "");
                   setTahunPelajaran(init.tahunPelajaran || "");
@@ -9057,6 +9083,40 @@ const DataKokurikuler = () => {
     }
   };
 
+  const handleClearAll = async () => {
+    const sheetName = `DataKokurikuler${selectedSemester}`;
+    if (
+      !window.confirm(
+        `Hapus SEMUA nilai kokurikuler Semester ${selectedSemester}?`
+      )
+    )
+      return;
+
+    setIsSaving(true);
+    try {
+      const res = await fetch(endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "text/plain;charset=utf-8" },
+        body: JSON.stringify({ action: "clear_kokurikuler", sheetName }),
+      });
+      const result = await res.json();
+      if (!result.success) throw new Error(result.error || "Gagal menghapus");
+
+      // muat ulang agar kolom Deskripsi ikut diperbarui
+      const fresh = await fetch(`${endpoint}?sheet=${sheetName}`);
+      const jsonData = await fresh.json();
+      setData(jsonData);
+      updateLocalData("kokurikuler", jsonData);
+      setChangedRows(new Set());
+      setIsEditing(false);
+      alert("✅ Data kokurikuler berhasil dikosongkan.");
+    } catch (err) {
+      alert("❌ " + (err instanceof Error ? err.message : "Unknown error"));
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
   if (loading)
     return (
       <div style={{ textAlign: "center", padding: "20px" }}>Loading...</div>
@@ -9089,7 +9149,8 @@ const DataKokurikuler = () => {
   const displayHeaders = headers.map((header) => data[0][header] || "");
   const actualData = data
     .slice(1)
-    .filter((row) => row["Data1"] && String(row["Data1"]).trim() !== "");
+    .map((row, idx) => ({ row, idx })) // simpan nomor baris asli
+    .filter(({ row }) => row["Data1"] && String(row["Data1"]).trim() !== "");
 
   // Data1=nama siswa (frozen, readonly)
   // Data2-Data9 = kolom nilai kokurikuler (editable)
@@ -9185,6 +9246,22 @@ const DataKokurikuler = () => {
         >
           {isEditing ? "❌ Batal Edit" : "✏️ Edit"}
         </button>
+        <button
+          onClick={handleClearAll}
+          disabled={isSaving}
+          style={{
+            padding: "12px 24px",
+            backgroundColor: isSaving ? "#ccc" : "#795548",
+            color: "white",
+            border: "none",
+            borderRadius: "4px",
+            cursor: isSaving ? "not-allowed" : "pointer",
+            fontWeight: "bold",
+            fontSize: "16px",
+          }}
+        >
+          🗑️ Hapus Data
+        </button>
       </div>
 
       <div
@@ -9256,7 +9333,7 @@ const DataKokurikuler = () => {
             </tr>
           </thead>
           <tbody>
-            {actualData.map((row, rowIndex) => (
+            {actualData.map(({ row, idx }, rowIndex) => (
               <tr
                 key={rowIndex}
                 style={{
@@ -9319,7 +9396,7 @@ const DataKokurikuler = () => {
                         <select
                           value={row[header] || ""}
                           onChange={(e) =>
-                            handleInputChange(rowIndex, header, e.target.value)
+                            handleInputChange(idx, header, e.target.value)
                           }
                           disabled={!isEditing}
                           style={{
@@ -9472,6 +9549,38 @@ const DataEkstrakurikuler = () => {
     }
   };
 
+  const handleClearAll = async () => {
+    const sheetName = `DataEkstrakurikuler${selectedSemester}`;
+    if (
+      !window.confirm(
+        `Hapus SEMUA data ekstrakurikuler Semester ${selectedSemester}?`
+      )
+    )
+      return;
+
+    setIsSaving(true);
+    try {
+      const res = await fetch(endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "text/plain;charset=utf-8" },
+        body: JSON.stringify({ action: "clear_ekstrakurikuler", sheetName }),
+      });
+      const result = await res.json();
+      if (!result.success)
+        throw new Error(result.error || result.stack || "Gagal menghapus");
+
+      const fresh = await fetch(`${endpoint}?sheet=${sheetName}`);
+      setData(await fresh.json());
+      setChangedRows(new Set());
+      setIsEditing(false);
+      alert("✅ Data ekstrakurikuler berhasil dikosongkan.");
+    } catch (err) {
+      alert("❌ " + (err instanceof Error ? err.message : "Unknown error"));
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
   if (loading)
     return (
       <div style={{ textAlign: "center", padding: "20px" }}>Loading...</div>
@@ -9590,6 +9699,22 @@ const DataEkstrakurikuler = () => {
           }}
         >
           {isEditing ? "❌ Batal Edit" : "✏️ Edit"}
+        </button>
+        <button
+          onClick={handleClearAll}
+          disabled={isSaving}
+          style={{
+            padding: "12px 24px",
+            backgroundColor: isSaving ? "#ccc" : "#795548",
+            color: "white",
+            border: "none",
+            borderRadius: "4px",
+            cursor: isSaving ? "not-allowed" : "pointer",
+            fontWeight: "bold",
+            fontSize: "16px",
+          }}
+        >
+          🗑️ Hapus Data
         </button>
       </div>
 
@@ -13192,9 +13317,14 @@ const RekapNilai = () => {
 
       y += 6;
       doc.setFontSize(12);
-      doc.text("KOORDINATOR WILAYAH DIKPORA KECAMATAN BISSAPPU", centerX, y, {
-        align: "center",
-      });
+      doc.text(
+        `KOORDINATOR WILAYAH DIKPORA KECAMATAN ${
+          (latestSchoolData?.kecamatan || "").toUpperCase() || "........."
+        }`,
+        centerX,
+        y,
+        { align: "center" }
+      );
 
       y += 7;
       doc.setFontSize(15);
